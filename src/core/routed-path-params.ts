@@ -3,7 +3,7 @@
 //
 // 缺口:editor 模式转发给插件的路径参数不经真实路径校验,经 junction/符号链接
 // 能读到项目外的文件(显式路径参数 + 嵌在 properties 等容器里的 res:// 值)。
-// headless 侧由 resolveWithinRoot 拦截,editor 转发侧此前无此防线。
+// headless 侧只有显式路径参数经 resolveWithinRoot 校验;嵌在属性里的 res:// 值(两侧)都没有这道防线。
 //
 // 两个入口(接线在任务 2):
 // - validateRoutedPathParams:入口用,按 editor-method-map 路由表的 pathParams 声明校验。
