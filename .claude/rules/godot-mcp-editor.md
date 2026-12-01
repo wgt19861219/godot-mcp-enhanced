@@ -89,7 +89,7 @@ editor_sync_start(project_path="D:/projects/my-game")
 
 - **插件未安装**：editor_sync 工具返回 EDITOR_NOT_CONNECTED。需要手动安装插件到项目。
 - **编辑器启动慢**：大型项目首次启动可能超过 10 秒。可分两步操作：先 launch_editor，等几秒后再 sync。
-- **forward 机制**：未明确处理的工具名会自动转发到编辑器插件，可能产生意外行为。
+- **forward 机制**：未明确处理的工具名会自动转发到编辑器插件，可能产生意外行为。转发前会校验参数里的路径：经符号链接或 junction 指向项目外、或含 `..` 的路径被拒，返回 `PATH_NOT_ALLOWED`；指回项目内的链接照常可用。
 - **断开重连**：编辑器崩溃或关闭后，sync 状态自动清理。需要重新 launch_editor。
 - **launch_editor 崩溃恢复（2026-08-07 审查 P2 文档化）**：launch_editor 是 fire-and-forget（detached + unref），不跟踪编辑器生命周期。编辑器崩溃后：① WS 断开 → EditorConnection 自动重连（20 次指数退避）；② 重连耗尽 → reconnectExhausted handler → handleEditorStall 降级 headless（用户可用 headless 工作）；③ 非 PERSISTENT_SECRET 模式下崩溃即删 secret，rebuildEditorConnection 需 secret 文件 → rebuild 失败需手动重新 launch_editor 或重启 MCP server。**用户预期管理**：系统不会自动重启崩溃的编辑器，需手动 launch_editor 或重启 server。心跳降级走 B-T5 分流（REQUEST_TIMEOUT 主线程卡死 → 降级；NOT_CONNECTED/CONNECTION_LOST 下线 → 让自动重连兜底不降级）。
 - **端口冲突**：默认端口 9090（`BASE_PORT`），被占自动递增至 9094；MCP 端默认连 9090，多实例场景可用 `GODOT_EDITOR_PORT` 指定。

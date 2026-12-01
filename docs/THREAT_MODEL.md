@@ -52,6 +52,7 @@ MCP client ──stdio──▶ enhanced server ──127.0.0.1:WS──▶ edit
 - **防 junction/符号链接**:是。请求路径 + 白名单条目**两边都 realpath 归一**(`path-utils.ts:281,297-307`,C-1/C-SEC-1 修复)。
 - **判定**:**accident guard + 本地单用户硬隔离混合**。`GODOT_MCP_UNRESTRICTED=true` 全放行(dev)。
 - **已知限制**:realpath 后到实际写文件前存在 TOCTOU 窗口(`path-utils.ts:155-156` 承认,本地场景接受)。
+- **编辑器路由与嵌套资源路径(2026-12-01)**:路由表条目用 `pathParams` 声明路径参数(`src/core/editor-method-map.ts`);`src/core/routed-path-params.ts` 在入口(`ToolDispatcher.ts` 的 `validatePathArgs` 之后)和编辑器转发前(`EditorToolExecutor.ts`)两处按声明调 `resolveWithinRoot`。没登记的转发(动态工具名、未知工具名)做保守扫描;已注册的静态工具不扫描,由各自的 headless handler 校验。上限同本节:指回项目内的链接放行,TOCTOU 窗口同样存在。插件侧只做字面检查(`save_scene` 拒 `..` 段与项目外路径)。
 
 ### 2.1.1 Godot 二进制白名单 + CLI 自动安装信任链(批 2,2026-08-20)
 
@@ -126,7 +127,7 @@ MCP client ──stdio──▶ enhanced server ──127.0.0.1:WS──▶ edit
 | T1 | AI 自读自确认 token | out-of-band elicitation(§2.4) | `ALLOW_UNSAFE_CONFIRM` 降级时失效 |
 | T2 | AI 注入 GDScript RCE | sandbox blacklist(§2.2) | 变量间址/反射绕过(本质不完整) |
 | T3 | GDScript 伪造 MCP 输出 | 随机 marker(§2.5) | 反射读取 marker 回放(理论) |
-| T4 | 路径穿越/junction | realpath 归一(§2.1) | TOCTOU(本地接受) |
+| T4 | 路径穿越/junction | realpath 归一(§2.1);编辑器路由转发前按声明表校验(§2.1) | TOCTOU(本地接受) |
 | T5 | 多用户同机读 secret | icacls/chmod(§2.6/2.7) | **不防**(Godot FileAccess 无权限参数,需手动 chmod) |
 | T6 | editor 模式 err.message PII 外泄 | G2 PII 护栏(§2.10) | **EditorToolExecutor catch→return 盲区**(I-1,deferred) |
 | T7 | symlink 换链 TOCTOU | S-3 每轮复检 + 写前预检(§2.6) | 非原子窗口 |
