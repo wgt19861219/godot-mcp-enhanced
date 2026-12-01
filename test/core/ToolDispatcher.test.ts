@@ -1556,6 +1556,35 @@ describe('ToolDispatcher.handleCall', () => {
     expect(mockExecutor.execute).not.toHaveBeenCalled();
   });
 
+  // [P4b] 2026-12-01 整体审查修复 2:确认流二次复检路由路径参数——_confirmExecute 在
+  // 复检 validatePathArgs 的同一位置复检 validateRoutedPathParams;第二次调用返回错误
+  // → 最终结果就是那个错误,handler 没有被执行(确认流不再是路由路径校验的旁路)。
+  // 接线形态照上方 [P3]/[P4]:第二轮由 mkSrvCtx(true) + peek/consume token 构造。
+  it('re-runs validateRoutedPathParams in _confirmExecute; second-call error short-circuits before handler', async () => {
+    const guard = createMockGuard(false);
+    const mockModule = { handleTool: vi.fn().mockResolvedValue(mockToolResult) };
+    mockGetModuleForTool.mockReturnValue(mockModule);
+    const routedErr = { content: [{ type: 'text' as const, text: JSON.stringify({ success: false, error: 'routed path rejected', error_code: 'PATH_NOT_ALLOWED' }) }], isError: true };
+    // 调用序:入口第 1.6 步对 confirm_and_execute 自身调用(默认 null)→ _confirmExecute 里
+    // 对 pending.args 的复检(第二次,返回错误)。用按次序的 Once,不用 mockImplementation——
+    // 本文件 beforeEach 只 clearAllMocks(不清实现),实现会泄漏到后续用例
+    mockValidateRoutedPathParams.mockReturnValueOnce(routedErr);
+    mockPeekToken.mockReturnValue({ toolName: 'scene', args: { action: 'open_scene', scene_path: 'res://x.tscn' }, wasTruncated: false });
+    mockConsumeToken.mockReturnValue({ toolName: 'scene', args: { action: 'open_scene', scene_path: 'res://x.tscn' } });
+    const dispatcher = createDispatcherForHandleCall({ readOnlyGuard: guard });
+    const result = await dispatcher.handleCall(
+      { params: { name: 'confirm_and_execute', arguments: { token: 'valid' } } },
+      mkSrvCtx(true),
+    );
+    expect(result.isError).toBe(true);
+    // content 在 HandlerResult 联合上是 unknown——先 as 收窄再取 text(不引入新的 TS18046 行)
+    const firstText = (result.content as Array<{ text?: string }>)[0]?.text ?? '';
+    const parsed = JSON.parse(firstText) as { error_code?: string; error?: string };
+    expect(parsed.error_code).toBe('PATH_NOT_ALLOWED');
+    expect(parsed.error).toContain('routed path rejected');
+    expect(mockModule.handleTool).not.toHaveBeenCalled();
+  });
+
   // [P5] 允许的路径 → 正常通过所有分支
   it('allows valid project_path in editor mode (I-02)', async () => {
     const guard = createMockGuard(false);

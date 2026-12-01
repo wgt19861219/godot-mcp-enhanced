@@ -15,7 +15,7 @@
 // 拒绝说明不回显路径原值(入口既有防泄漏约定),只写参数名(含嵌套位置)与原因。
 
 import { isAbsolute } from 'node:path';
-import { resolveWithinRoot, isPathInAllowedRoots } from './path-utils.js';
+import { resolveWithinRoot, isPathInAllowedRoots, resolveProjectPath } from './path-utils.js';
 import { resolveEditorMethod } from './editor-method-map.js';
 import { getToolMeta } from './tool-registry.js';
 import { opsErrorResult } from './shared/errors.js';
@@ -165,15 +165,26 @@ export function findEscapingPathString(
 
 // ─── 项目根与拒绝响应 ────────────────────────────────────────────────────────
 
-/** args.project_path 是字符串且在 ALLOWED_PROJECT_PATHS 内 → 用它;否则视为没有项目根。 */
+/** args.project_path 是字符串且在 ALLOWED_PROJECT_PATHS 内 → 用它;否则视为没有项目根。
+ *  回落(2026-12-01 整体审查修复 1):args.project_path 缺失时回落到 resolveProjectPath()
+ *  ——与入口第 0.5 步(ToolDispatcher 默认 project_path 注入)同源(GODOT_PROJECT_PATH 环境变量,
+ *  或从服务端当前目录向上找 project.godot)。不收 project_path 的工具(如 NO_PROJECT_PATH_TOOLS
+ *  里的 debug,入口不注入、schema 不声明)此前拿不到项目根,带路径参数的调用必然被拒;
+ *  回落得到的路径同样要过 isPathInAllowedRoots。**显式传了 project_path 但不在白名单里时
+ *  仍然返回 null,不回落**(显式值不可信,不得被默认解析掩盖)。 */
 function extractProjectRoot(args: Record<string, unknown>): string | null {
   const p = args.project_path;
-  if (typeof p === 'string' && p.length > 0 && isPathInAllowedRoots(p)) return p;
+  if (typeof p === 'string' && p.length > 0) {
+    return isPathInAllowedRoots(p) ? p : null;
+  }
+  const fallback = resolveProjectPath();
+  if (fallback !== undefined && isPathInAllowedRoots(fallback)) return fallback;
   return null;
 }
 
 const NO_ROOT_MESSAGE =
-  'project_path is required and must be in ALLOWED_PROJECT_PATHS when path parameters are present.';
+  'project_path is required and must be in ALLOWED_PROJECT_PATHS when path parameters are present. ' +
+  'Set GODOT_PROJECT_PATH, run from a Godot project directory, or pass project_path explicitly.';
 
 function violationMessage(violation: PathParamViolation): string {
   if (violation.reason === 'unsupported-scheme') {

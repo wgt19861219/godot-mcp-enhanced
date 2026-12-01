@@ -52,7 +52,7 @@ MCP client ──stdio──▶ enhanced server ──127.0.0.1:WS──▶ edit
 - **防 junction/符号链接**:是。请求路径 + 白名单条目**两边都 realpath 归一**(`path-utils.ts:281,297-307`,C-1/C-SEC-1 修复)。
 - **判定**:**accident guard + 本地单用户硬隔离混合**。`GODOT_MCP_UNRESTRICTED=true` 全放行(dev)。
 - **已知限制**:realpath 后到实际写文件前存在 TOCTOU 窗口(`path-utils.ts:155-156` 承认,本地场景接受)。
-- **编辑器路由与嵌套资源路径(2026-12-01)**:路由表条目用 `pathParams` 声明路径参数(`src/core/editor-method-map.ts`);`src/core/routed-path-params.ts` 在入口(`ToolDispatcher.ts` 的 `validatePathArgs` 之后)和编辑器转发前(`EditorToolExecutor.ts`)两处按声明调 `resolveWithinRoot`。没登记的转发(动态工具名、未知工具名)做保守扫描;已注册的静态工具不扫描,由各自的 headless handler 校验。上限同本节:指回项目内的链接放行,TOCTOU 窗口同样存在。插件侧只做字面检查(`save_scene` 拒 `..` 段与项目外路径)。
+- **编辑器路由与嵌套资源路径(2026-12-01)**:路由表条目用 `pathParams` 声明路径参数(`src/core/editor-method-map.ts`);`src/core/routed-path-params.ts` 在入口(`ToolDispatcher.ts` 的 `validatePathArgs` 之后)和编辑器转发前(`EditorToolExecutor.ts`)两处按声明调 `resolveWithinRoot`。没登记的转发(动态工具名、未知工具名)做保守扫描;已注册的静态工具不扫描,由各自的 headless handler 校验。上限同本节:指回项目内的链接放行,TOCTOU 窗口同样存在。插件侧只做字面检查(`save_scene` 拒 `..` 段与项目外路径)。校验的基准是调用方声明的 `project_path`(须在 `ALLOWED_PROJECT_PATHS` 内);不收 `project_path` 的工具(如 `debug`)回落到默认项目(`GODOT_PROJECT_PATH` 或服务端当前目录所在的 Godot 项目)。编辑器模式下插件按编辑器自己打开的项目解析 `res://`,两者不一致时(例如 `project_path` 传了项目的祖先目录且该目录在白名单内)校验基准会偏宽,但不会越出白名单。
 
 ### 2.1.1 Godot 二进制白名单 + CLI 自动安装信任链(批 2,2026-08-20)
 

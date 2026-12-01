@@ -73,6 +73,19 @@ describe('EditorToolExecutor 路径参数守卫', () => {
     expect(conn.request).toHaveBeenCalledTimes(1);
     expect(conn.request.mock.calls[0][0]).toBe('godot_custom_bake');
   });
+  // 2026-12-01 整体审查修复 3:本仓库真正的动态工具是编辑器 live schema 返回的扁平方法名
+  // (registerDynamicTools 注册,如 add_node、ui_set_theme;godot_ 前缀的名字在入口工具分组层
+  // 就被拒,到不了转发前)——补一条真实形态的用例
+  it('动态扁平方法名 add_node 属性值经链接指外 → 拒,不发给插件', async () => {
+    const bad = await executor.execute('add_node', { project_path: proj, properties: { material: 'res://link_out/a.tres' } });
+    expect(JSON.parse(textOf(bad)).error_code).toBe('PATH_NOT_ALLOWED');
+    expect(conn.request).not.toHaveBeenCalled();
+  });
+  it('动态扁平方法名 add_node 纯文本属性 → 按工具名 add_node 转发', async () => {
+    await executor.execute('add_node', { project_path: proj, properties: { text: 'hello' } });
+    expect(conn.request).toHaveBeenCalledTimes(1);
+    expect(conn.request.mock.calls[0][0]).toBe('add_node');
+  });
   it('已注册但不走路由表的静态工具不做保守扫描,照常按工具名转发', async () => {
     registerTools([{ name: 'script', readonly: false, long_running: false }]);
     await executor.execute('script', { action: 'read_script', project_path: proj, file_path: join(root, 'outside', 'x.gd') });

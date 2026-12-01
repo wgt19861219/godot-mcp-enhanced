@@ -1,8 +1,9 @@
-import { describe, it, expect, beforeEach, afterEach } from 'vitest';
-import { mkdtempSync, mkdirSync, symlinkSync, rmSync } from 'node:fs';
+import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
+import { mkdtempSync, mkdirSync, symlinkSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { isolatePathEnv, asUnrestrictedPath } from '../helpers/path-isolation.js';
+import { _resetProjectPathCache } from '../../src/core/path-utils.js';
 import {
   findPathParamViolation, findEscapingPathString, validateRoutedPathParams,
 } from '../../src/core/routed-path-params.js';
@@ -113,6 +114,35 @@ describe('validateRoutedPathParams', () => {
   it('没有 project_path 而参数里确有路径 → 拒;没有路径候选 → null', () => {
     expect(validateRoutedPathParams('scene', { action: 'open_scene', scene_path: 'res://a.tscn' })?.isError).toBe(true);
     expect(validateRoutedPathParams('scene', { action: 'remove_node', node_path: 'Probe' })).toBeNull();
+  });
+  // 2026-12-01 整体审查修复 1:没有 project_path 时回落默认项目(resolveProjectPath,
+  // 与入口第 0.5 步同源)——按默认项目判,指外拒、指内放行
+  it('没有 project_path 但默认项目可解析(GODOT_PROJECT_PATH)→ 按默认项目判', () => {
+    // resolveProjectPath 要求 env 路径下有 project.godot 才认
+    writeFileSync(join(proj, 'project.godot'), 'config_version=5\n', 'utf8');
+    vi.stubEnv('GODOT_PROJECT_PATH', proj);
+    _resetProjectPathCache();
+    try {
+      expect(validateRoutedPathParams('scene', { action: 'open_scene', scene_path: 'res://link_out/probe.tscn' })?.isError).toBe(true);
+      expect(validateRoutedPathParams('scene', { action: 'open_scene', scene_path: 'res://link_in/probe.tres' })).toBeNull();
+    } finally {
+      vi.unstubAllEnvs();
+      _resetProjectPathCache();
+    }
+  });
+  it('显式 project_path 不在白名单 → 不回落默认项目,仍然拒', () => {
+    // project.godot 就位:若实现错误地对不可信显式值回落默认项目,默认项目可解析且
+    // res://a.tscn 在 proj 内 → 会放行,这条即红(变异检验有区分力)
+    writeFileSync(join(proj, 'project.godot'), 'config_version=5\n', 'utf8');
+    vi.stubEnv('GODOT_PROJECT_PATH', proj);
+    _resetProjectPathCache();
+    try {
+      // 若错误地回落到默认项目(proj),res://a.tscn 会放行;正确行为是显式值不可信即拒
+      expect(validateRoutedPathParams('scene', { action: 'open_scene', project_path: join(root, 'outside'), scene_path: 'res://a.tscn' })?.isError).toBe(true);
+    } finally {
+      vi.unstubAllEnvs();
+      _resetProjectPathCache();
+    }
   });
   it('GODOT_MCP_UNRESTRICTED=true → 放行', () => {
     const restoreUnrestricted = asUnrestrictedPath();

@@ -199,6 +199,20 @@ export function resolveEditorMethod(toolName: string, args: Args): EditorMethodE
   return actionMap[action] ?? null;
 }
 
+/** 只读枚举全部路由条目(2026-12-01 整体审查修复 4):漂移检测的正向清单(17 条
+ *  pathParams 声明)钉不住「将来新增一个带路径参数的条目却没声明」——反向守卫用例
+ *  遍历本导出,凡 pathParams 为空的条目都必须出现在「已核对不带文件系统路径参数」的
+ *  允许清单里。只读视图,调用方不得修改。 */
+export function listEditorRouteEntries(): ReadonlyArray<{ readonly tool: string; readonly action: string; readonly entry: EditorMethodEntry }> {
+  const out: Array<{ readonly tool: string; readonly action: string; readonly entry: EditorMethodEntry }> = [];
+  for (const [tool, actionMap] of Object.entries(MAP)) {
+    for (const [action, entry] of Object.entries(actionMap)) {
+      out.push({ tool, action, entry });
+    }
+  }
+  return out;
+}
+
 // 供漂移检测测试引用：asset 写动作映射到的扁平 method 名（须与
 // command_handler.gd 的 asset_* 分支一致）。
 export const ASSET_EDITOR_METHODS = [

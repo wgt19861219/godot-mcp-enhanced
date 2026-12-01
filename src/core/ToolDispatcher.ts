@@ -1001,6 +1001,12 @@ export class ToolDispatcher {
     const confirmedPathErr = this.validatePathArgs(pending.args);
     if (confirmedPathErr) return confirmedPathErr;
 
+    // 二次路由路径参数校验(2026-12-01 整体审查修复 2,与上方 validatePathArgs 复检同位):
+    // 确认令牌 TTL 内路由表声明或白名单可能变化,且 pending.args 不经入口第 1.6 步——
+    // 不复检则确认流是路由路径校验的旁路
+    const confirmedRoutedPathErr = validateRoutedPathParams(pending.toolName, pending.args);
+    if (confirmedRoutedPathErr) return confirmedRoutedPathErr;
+
     // CR-2: 基于 pending.args 重新计算 findGodotOverride
     const { override: confirmedFindGodotOverride, error: confirmedFindGodotErr } =
       await this.resolveFindGodotOverride(pending.args);

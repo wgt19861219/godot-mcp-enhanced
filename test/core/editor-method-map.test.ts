@@ -6,6 +6,7 @@ import {
   resolveEditorMethod,
   mergeTransformIntoParams,
   mapNewPathToPath,
+  listEditorRouteEntries,
   ASSET_EDITOR_METHODS,
 } from '../../src/core/editor-method-map.js';
 
@@ -255,6 +256,89 @@ describe('editor-method-map pathParams declarations', () => {
       const got = resolveEditorMethod(tool, { action })?.pathParams?.map(p => p.key).sort();
       expect(got, `${tool}.${action}`).toEqual([...keys].sort());
     }
+  });
+});
+
+// 2026-12-01 整体审查修复 4:反向守卫——正向清单(上一条)钉不住「将来新增一个带路径
+// 参数的条目却没声明 pathParams」(这正是原始缺口的成因类型)。凡不带 pathParams 的
+// (tool, action) 都必须出现在下面的允许清单里;带 pathParams 的条目不进清单(它们由
+// 正向清单管)。
+//
+// **允许清单依据:2026-12-01 整体审查逐个对照过插件侧 handler**
+// (addons/godot_mcp_server/command_handler.gd 与 commands/*.gd 里各 handler 的
+// params.get(...)),确认以下条目不消费文件系统路径:
+// - 场景树 NodePath(不是文件系统路径):scene.remove_node 的 node_path;animation_track
+//   的 node_path/track_path;engine.call_method 的 node_path(method/args 是节点方法调用,
+//   handler 自身不读文件);particles/nav/animtree/ui 各条的 node_path/parent/
+//   animation_player_path;ui_set_layout/ui_get_layout/ui_anchor_preset 的 node_path。
+// - 纯数值/枚举/名称:animation_track 的 track_type/insert_at/track_index/time/value/
+//   transition/keyframe_index;validation.export_* 的 preset 名(export_build 是 stub,
+//   只校验 preset 存在);testing.run/manage 的 suite/test_name 过滤词与 op;debug 的
+//   stack_trace/inspect_frame/evaluate/step/continue/pause(all_vars/frame_index/
+//   expression/mode);engine.class_info/search/get_inheritance 的类名与查询词;nav 的
+//   坐标与 agent 参数;particles_set_material 不读路径(handler new 一个
+//   ParticleProcessMaterial,不 load 资源);asset.undo 只弹 UndoRedo 栈顶。
+// - 唯一路径形态参数:debug.list_breakpoints 的 path 是**比较用过滤词**(与当前脚本
+//   resource_path 做字符串相等比较,不 load、不 FileAccess,不消费文件系统)。
+describe('editor-method-map 反向守卫:不带 pathParams 的条目都在已核对允许清单里', () => {
+  // 由 listEditorRouteEntries() 实际输出去掉 17 条带声明的之后逐条写成(42 条)
+  const VERIFIED_NO_PATH_PARAMS: ReadonlySet<string> = new Set([
+    'asset.undo',
+    'scene.remove_node',
+    'animation_track.add_track',
+    'animation_track.remove_track',
+    'animation_track.add_keyframe',
+    'animation_track.remove_keyframe',
+    'animation_track.update_keyframe',
+    'animation_track.set_curve',
+    'validation.export_list_presets',
+    'validation.export_get_preset',
+    'validation.export_build',
+    'testing.run',
+    'testing.manage',
+    'debug.list_breakpoints',
+    'debug.stack_trace',
+    'debug.inspect_frame',
+    'debug.evaluate',
+    'debug.step',
+    'debug.continue',
+    'debug.pause',
+    'engine.class_info',
+    'engine.search',
+    'engine.get_inheritance',
+    'engine.call_method',
+    'particles.particles_create',
+    'particles.particles_set_emission',
+    'particles.particles_set_process',
+    'particles.particles_load_preset',
+    'particles.particles_set_material',
+    'nav.create_region',
+    'nav.bake_mesh',
+    'nav.create_agent',
+    'nav.set_params',
+    'nav.create_link',
+    'animtree.animtree_create',
+    'animtree.animtree_add_state',
+    'animtree.animtree_add_transition',
+    'animtree.animtree_set_blend',
+    'animtree.animtree_play',
+    'ui.ui_set_layout',
+    'ui.ui_get_layout',
+    'ui.ui_anchor_preset',
+  ]);
+
+  it('凡 pathParams 为空的 (tool, action) 都在允许清单里;清单与实际条目集合恰好相等', () => {
+    const withoutDecls = new Set(
+      listEditorRouteEntries()
+        .filter((e) => !e.entry.pathParams || e.entry.pathParams.length === 0)
+        .map((e) => `${e.tool}.${e.action}`),
+    );
+    // 不带声明的条目必须全部已核对(新条目漏声明 → 不在清单 → 红)
+    const unchecked = [...withoutDecls].filter((k) => !VERIFIED_NO_PATH_PARAMS.has(k));
+    expect(unchecked, '这些条目没有 pathParams 声明,也未列入「已核对不带文件系统路径参数」清单——先核对插件 handler 再决定:带路径参数就补声明,不带就登记进清单').toEqual([]);
+    // 清单不膨胀:清单里的键必须真实存在于路由表且确实不带声明(防清单腐化成摆设)
+    const stale = [...VERIFIED_NO_PATH_PARAMS].filter((k) => !withoutDecls.has(k));
+    expect(stale, '允许清单里有键已不在「不带 pathParams」的条目集合中(条目被删或已加声明)——从清单移除').toEqual([]);
   });
 });
 
