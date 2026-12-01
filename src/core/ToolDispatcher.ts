@@ -40,6 +40,7 @@ import {
 } from './tool-registry.js';
 import { validateArgs } from './args-validator.js';
 import { isPathInAllowedRoots, describeAllowedRoots } from './path-utils.js';
+import { validateRoutedPathParams } from './routed-path-params.js';
 import { parseGodotConfig } from './config-parser.js';
 import { opsErrorResult, COMMON_ERROR_CODES } from './shared/errors.js';
 import { classifyError, newTraceId, InternalError, ToolDeadlineError } from './tool-errors.js';
@@ -403,6 +404,10 @@ export class ToolDispatcher {
       // ── 1.5. Path allowlist validation (all modes) ──
       const pathErr = this.validatePathArgs(args);
       if (pathErr) return pathErr;
+
+      // ── 1.6. 路由路径参数(编辑器转发的显式路径与嵌套资源值,两种模式都查)──
+      const routedPathErr = validateRoutedPathParams(name, args);
+      if (routedPathErr) return routedPathErr;
 
       // W6 批3: confirm_and_execute 分支抽 _handleConfirmAndExecute(纯搬移)
       if (name === 'confirm_and_execute') {

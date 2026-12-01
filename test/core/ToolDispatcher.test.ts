@@ -35,6 +35,7 @@ const {
   mockIsDynamicToolName,
   mockGetActionRisk,
   mockIsReadOnly,
+  mockValidateRoutedPathParams,
 } = vi.hoisted(() => ({
   mockGetAllToolDefinitions: vi.fn<() => Tool[]>(),
   mockGetModuleForTool: vi.fn(),
@@ -62,6 +63,8 @@ const {
   mockGetActionRisk: vi.fn().mockReturnValue(undefined),
   // I-1(审查修复): audit fail-closed 的 readonly 豁免消费 isReadOnly;默认 false(不豁免)。
   mockIsReadOnly: vi.fn().mockReturnValue(false),
+  // 2026-12-01 符号链接修复任务 2: 路由路径参数校验默认放行(null),接线用例按需 mockReturnValue
+  mockValidateRoutedPathParams: vi.fn<() => ToolResult | null>(() => null),
 }));
 
 vi.mock('../../src/core/tool-registry.js', () => ({
@@ -98,6 +101,11 @@ vi.mock('../../src/core/path-utils.js', () => ({
   describeAllowedRoots: mockDescribeAllowedRoots,
   resolveProjectPath: vi.fn().mockReturnValue('/default/project'),
   _resetProjectPathCache: vi.fn(),
+}));
+
+vi.mock('../../src/core/routed-path-params.js', () => ({
+  validateRoutedPathParams: mockValidateRoutedPathParams,
+  validateEditorForwardArgs: vi.fn(() => null),
 }));
 
 vi.mock('../../src/tools/shared.js', () => ({
@@ -946,6 +954,28 @@ describe('ToolDispatcher.handleCall', () => {
     dispatcher.setEditorExecutor(mockExecutor);
     await dispatcher.handleCall({ params: { name: 'scene', arguments: { action: 'add_node' } } });
     expect(mockExecutor.execute).toHaveBeenCalledWith('scene', expect.objectContaining({ action: 'add_node', project_path: '/default/project' }));
+  });
+
+  // 2026-12-01 符号链接修复任务 2: 入口接线——校验器拒绝时直接返回,不进确认流、不到 executor。
+  // 顺序契约:路径白名单之后、确认令牌之前(方案 §2.2 第 1 层)。
+  it('validateRoutedPathParams 返回错误 → handleCall 原样返回,不进确认流、不调 executor', async () => {
+    const err = { content: [{ type: 'text' as const, text: JSON.stringify({ success: false, error: 'x', error_code: 'PATH_NOT_ALLOWED' }) }], isError: true };
+    mockValidateRoutedPathParams.mockReturnValueOnce(err);
+    const exec = { execute: vi.fn().mockResolvedValue(mockToolResult), destroy: vi.fn() } as unknown as EditorToolExecutor;
+    const dispatcher = createDispatcherForHandleCall({ readOnlyGuard: createMockGuard(false), connectionMode: 'editor' });
+    dispatcher.setEditorExecutor(exec);
+    const result = await dispatcher.handleCall({ params: { name: 'scene', arguments: { action: 'open_scene', scene_path: 'res://x.tscn' } } });
+    // telemetry 层(G2)给所有返回值统一注入 _meta,引用相等不成立;断言内容原样透传(仅多 _meta)
+    expect(result).toEqual({ ...err, _meta: expect.any(Object) });
+    expect(exec.execute).not.toHaveBeenCalled();
+    expect(mockCreatePendingToken).not.toHaveBeenCalled();
+  });
+  it('validateRoutedPathParams 返回 null → 流程不变(executor 被调用)', async () => {
+    const exec = { execute: vi.fn().mockResolvedValue(mockToolResult), destroy: vi.fn() } as unknown as EditorToolExecutor;
+    const dispatcher = createDispatcherForHandleCall({ readOnlyGuard: createMockGuard(false), connectionMode: 'editor' });
+    dispatcher.setEditorExecutor(exec);
+    await dispatcher.handleCall({ params: { name: 'scene', arguments: { action: 'open_scene', scene_path: 'res://x.tscn' } } });
+    expect(exec.execute).toHaveBeenCalledTimes(1);
   });
 
   // [B1] editor 模式大响应也经 truncateResponse(修复 editor 绕过 response-limiter)

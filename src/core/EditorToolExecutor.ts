@@ -2,6 +2,7 @@
 import type { EditorConnection } from './EditorConnection.js';
 import type { ToolResult } from '../types.js';
 import { resolveEditorMethod } from './editor-method-map.js';
+import { validateEditorForwardArgs } from './routed-path-params.js';
 import type { HealthMonitor } from './health-monitor.js';
 import { opsErrorResult } from './shared/errors.js';
 import { classifyError } from './tool-errors.js';
@@ -113,6 +114,8 @@ export class EditorToolExecutor {
       // Default: forward to plugin. resolveEditorMethod 把 (tool,action) 映射到
       // command_handler 的扁平 method（asset→asset_create 等）；未命中 fallback 工具名。
       const entry = resolveEditorMethod(toolName, args);
+      const pathGuard = validateEditorForwardArgs(toolName, args);
+      if (pathGuard) return pathGuard;
       const method = entry?.method ?? toolName;
       const finalArgs = entry?.transformArgs ? entry.transformArgs(args) : args;
 

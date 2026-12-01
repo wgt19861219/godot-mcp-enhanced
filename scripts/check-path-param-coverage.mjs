@@ -55,7 +55,7 @@ const ALLOWLIST = new Set([
   // source_path 为 DAP 断点源路径(res:// 相对经 project_path 转绝对),仅送本地 editor
   // DAP 通道,无文件读写;已知低危残留(威胁模型:editor 调试器须用户主动开启)
   'src/tools/dap.ts',
-  // path 为 res:// .gd 脚本路径(editor 断点域)
+  // path 为 res:// .gd 脚本路径(editor 断点域);由 core/routed-path-params.ts 在入口与编辑器转发前校验(2026-12-01)
   'src/tools/debug.ts',
   // source_script_path 由 core/overrides.ts PathError 链校验;path 为节点路径;
   // 覆盖率排除文件(Linux CI)
