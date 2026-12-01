@@ -834,14 +834,16 @@ export const FIXED_DEFECTS: DefectEntry[] = [
   // （此前 edit_node/batch 在 index.ts 无条件 spawnGodot 改盘，editor 内存版本撕裂）。
   // detect: editor-method-map.ts scene 表含 edit_node + batch_add_nodes 登记。
   // 切片右边界用下一个块（animation_track:）而非首个 }（entry 内 method 对象的 } 会过早截断）。
+  // 2026-12-01: 条目加 pathParams 声明（符号链接路径校验），正则去掉 method 后的
+  // ` }` 尾部锚定——登记语义是「条目存在且 method 正确」，允许 method 后带其他属性。
   { key: 'editor-method-map-edit-batch', status: 'fixed', severity: 'IMPORTANT', dimension: 'Correctness',
     detect: () => {
       const f = readSrc('src/core/editor-method-map.ts');
       const sceneStart = f.indexOf('scene:');
       const sceneEnd = f.indexOf('animation_track:', sceneStart);
       const sceneBlock = sceneEnd > 0 ? f.slice(sceneStart, sceneEnd) : f.slice(sceneStart);
-      return /edit_node: \{ method: 'edit_node' \}/.test(sceneBlock)
-        && /batch_add_nodes: \{ method: 'batch_add_nodes' \}/.test(sceneBlock) ? 0 : 1;
+      return /edit_node: \{ method: 'edit_node'[,}]/.test(sceneBlock)
+        && /batch_add_nodes: \{ method: 'batch_add_nodes'[,}]/.test(sceneBlock) ? 0 : 1;
     } },
   // spec editor-version-tear §6: index.ts edit_node/batch headless fallback 路径加 checkEditorSceneSave 守卫
   // （editor 未连接时 fallback spawnGodot 改盘,守卫防覆盖 editor 内存——editor 连接时走 handler 不触发）。

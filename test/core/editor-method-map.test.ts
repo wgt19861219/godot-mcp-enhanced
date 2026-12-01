@@ -233,3 +233,26 @@ describe('editor-method-map testing routing (McpTestSuite runner)', () => {
     }
   });
 });
+
+// 2026-12-01 符号链接路径校验修复(任务 1):带路径参数的路由条目必须声明 pathParams,
+// 漏声明 = editor 转发绕过真实路径校验(经 junction/符号链接可读项目外文件)。
+describe('editor-method-map pathParams declarations', () => {
+  it('带路径参数的 17 个路由条目都声明了 pathParams(清单来自 2026-12-01 符号链接对照测试的条目清点)', () => {
+    const expected: Array<[string, string, string[]]> = [
+      ['asset', 'create', ['material']], ['asset', 'path', ['material']],
+      ['asset', 'batch', ['items']], ['asset', 'save', ['resource_path']],
+      ['scene', 'add_node', ['properties']], ['scene', 'edit_node', ['properties']],
+      ['scene', 'batch_add_nodes', ['nodes']], ['scene', 'open_scene', ['scene_path']],
+      ['scene', 'instance_scene', ['instance_path', 'properties']], ['scene', 'save_scene', ['new_path']],
+      ['scene', 'set_instance_property', ['value']],
+      ['debug', 'set_breakpoint', ['path']], ['debug', 'clear_breakpoint', ['path']],
+      ['debug', 'reload_scripts', ['paths']],
+      ['ui', 'ui_create_control', ['properties']], ['ui', 'ui_container_add', ['child_properties']],
+      ['ui', 'theme_set_property', ['value']],
+    ];
+    for (const [tool, action, keys] of expected) {
+      const got = resolveEditorMethod(tool, { action })?.pathParams?.map(p => p.key).sort();
+      expect(got, `${tool}.${action}`).toEqual([...keys].sort());
+    }
+  });
+});

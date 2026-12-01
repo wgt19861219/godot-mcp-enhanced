@@ -14,6 +14,8 @@
 // command_handler 分支命名不统一（asset_create 有前缀 / add_node 无前缀 / guard_*
 // 域前缀），无法自动推导，故用显式表。新增 (tool,action) 工具时在此登记映射。
 
+import type { PathParamSpec } from './routed-path-params.js';
+
 type Args = Record<string, unknown>;
 
 export interface EditorMethodEntry {
@@ -21,6 +23,12 @@ export interface EditorMethodEntry {
   readonly method: string;
   /** 可选：转发前变换 args（如修正字段层级） */
   readonly transformArgs?: (args: Args) => Args;
+  /**
+   * 可选：该条目的路径参数声明（2026-12-01 符号链接对照测试清点出 17 个条目）。
+   * editor 转发前由 routed-path-params.validateEditorForwardArgs 据此校验，
+   * 拦截经 junction/符号链接指向项目外的路径。type-only import，无运行时循环引用。
+   */
+  readonly pathParams?: readonly PathParamSpec[];
 }
 
 // asset.create 的 transform 修正（不兼容 B）：TS schema 把 position/rotation/scale
@@ -54,26 +62,31 @@ export function shortenAction(shortAction: string): (args: Args) => Args {
   return (args) => ({ ...args, action: shortAction });
 }
 
+// pathParams 声明清单(2026-12-01 符号链接对照测试清点的 17 个带路径参数条目):
+// editor 转发前经 routed-path-params.validateEditorForwardArgs 校验,拦截经
+// junction/符号链接指向项目外的显式路径与容器内 res:// 值。mode=path 是显式路径
+// 参数(含数组);mode=resource-values 是容器里任意深度的协议前缀字符串值。
+// save_scene 的 new_path→path 参数名错位(transformArgs)在任务 3 修,此处只声明校验。
 const MAP: Record<string, Record<string, EditorMethodEntry>> = {
   asset: {
-    create: { method: 'asset_create', transformArgs: mergeTransformIntoParams },
-    path: { method: 'asset_path' },
-    batch: { method: 'asset_batch' },
+    create: { method: 'asset_create', transformArgs: mergeTransformIntoParams, pathParams: [{ key: 'material', mode: 'resource-values' }] },
+    path: { method: 'asset_path', pathParams: [{ key: 'material', mode: 'resource-values' }] },
+    batch: { method: 'asset_batch', pathParams: [{ key: 'items', mode: 'resource-values' }] },
     undo: { method: 'asset_undo' },
-    save: { method: 'asset_save' },
+    save: { method: 'asset_save', pathParams: [{ key: 'resource_path', mode: 'path' }] },
   },
   scene: {
-    add_node: { method: 'add_node' },
+    add_node: { method: 'add_node', pathParams: [{ key: 'properties', mode: 'resource-values' }] },
     // editor-version-tear §5: edit_node / batch_add_nodes 登记打通 editor 路由,
     // editor 连接时直走 GD handle_edit_node/handle_batch_add_nodes（改内存属性 + undo）,
     // 不再 fallback headless spawnGodot 改盘（致磁盘/内存版本撕裂）
-    edit_node: { method: 'edit_node' },
-    batch_add_nodes: { method: 'batch_add_nodes' },
+    edit_node: { method: 'edit_node', pathParams: [{ key: 'properties', mode: 'resource-values' }] },
+    batch_add_nodes: { method: 'batch_add_nodes', pathParams: [{ key: 'nodes', mode: 'resource-values' }] },
     remove_node: { method: 'remove_node' },
-    instance_scene: { method: 'instance_scene' },
-    set_instance_property: { method: 'set_instance_property' },
-    open_scene: { method: 'open_scene' },
-    save_scene: { method: 'save_scene' },
+    instance_scene: { method: 'instance_scene', pathParams: [{ key: 'instance_path', mode: 'path' }, { key: 'properties', mode: 'resource-values' }] },
+    set_instance_property: { method: 'set_instance_property', pathParams: [{ key: 'value', mode: 'resource-values' }] },
+    open_scene: { method: 'open_scene', pathParams: [{ key: 'scene_path', mode: 'path' }] },
+    save_scene: { method: 'save_scene', pathParams: [{ key: 'new_path', mode: 'path' }] },
   },
   // CRITICAL(2026-07-13 协议断链): animation_track 工具 TS action 全名编码「子域+短动作」,
   // GD 按 method 分 handler → 按 action 映射到不同 method + shortenAction 转短名。
@@ -108,8 +121,8 @@ const MAP: Record<string, Record<string, EditorMethodEntry>> = {
   // method 名与 command_handler.gd handle()/handle_debug_async() 分支一致。
   debug: {
     // Phase 1(同步,经 handle())
-    set_breakpoint: { method: 'debug_set_breakpoint' },
-    clear_breakpoint: { method: 'debug_clear_breakpoint' },
+    set_breakpoint: { method: 'debug_set_breakpoint', pathParams: [{ key: 'path', mode: 'path' }] },
+    clear_breakpoint: { method: 'debug_clear_breakpoint', pathParams: [{ key: 'path', mode: 'path' }] },
     list_breakpoints: { method: 'debug_list_breakpoints' },
     // Phase 2/3(异步,经 handle_debug_async())
     stack_trace: { method: 'debug_stack_trace' },
@@ -118,7 +131,7 @@ const MAP: Record<string, Record<string, EditorMethodEntry>> = {
     step: { method: 'debug_step' },
     continue: { method: 'debug_continue' },
     pause: { method: 'debug_pause' },
-    reload_scripts: { method: 'debug_reload_scripts' },
+    reload_scripts: { method: 'debug_reload_scripts', pathParams: [{ key: 'paths', mode: 'path' }] },
   },
   // CMP-4 (2026-08-08): engine 组 实时 ClassDB 内省(editor-only)
   // 走 editor 层直调 ClassDB(不经沙箱——ClassDB 在 gdscript-executor 被列为危险模式)。
@@ -156,12 +169,12 @@ const MAP: Record<string, Record<string, EditorMethodEntry>> = {
     animtree_play: { method: 'animtree_play' },
   },
   ui: {
-    ui_create_control: { method: 'ui_create_control' },
+    ui_create_control: { method: 'ui_create_control', pathParams: [{ key: 'properties', mode: 'resource-values' }] },
     ui_set_layout: { method: 'ui_set_layout' },
     ui_get_layout: { method: 'ui_get_layout' },
     ui_anchor_preset: { method: 'ui_anchor_preset' },
-    ui_container_add: { method: 'ui_container_add' },
-    theme_set_property: { method: 'theme_set_property' },
+    ui_container_add: { method: 'ui_container_add', pathParams: [{ key: 'child_properties', mode: 'resource-values' }] },
+    theme_set_property: { method: 'theme_set_property', pathParams: [{ key: 'value', mode: 'resource-values' }] },
     // ui_set_theme/theme_create 暂不登记:GD handle_ui_set_theme(ui_commands.gd:244)/
     // handle_theme_create(:353) 读 params.action 做聚合子分派(create/set_params/save/load |
     // create/extract),与 TS 顶层 action(ui_set_theme/theme_create)契约不一致 → 登记会返 -32004
