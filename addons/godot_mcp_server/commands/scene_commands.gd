@@ -74,8 +74,28 @@ func handle_open_scene(params: Dictionary) -> Dictionary:
 	return {"result": {"status": "opened", "path": path}}
 
 
+## save_scene 显式路径守卫(2026-12-01 符号链接对照测试后续):显式路径必须落在项目内。
+## 返回空 Dictionary 表示放行(空路径由调用方回退到场景原路径);
+## {"path": ...} 是归一化后的 res:// 路径;{"error": ...} 是拒绝。
+## 真实路径解析(符号链接、junction)在 TS 侧做(core/routed-path-params.ts),这里只做字面检查。
+static func validate_save_path(save_path: String) -> Dictionary:
+	if save_path.is_empty():
+		return {}
+	if CommandHelpers.has_path_traversal(save_path):
+		return {"error": {"code": -32004, "message": "INVALID_PATH: save path must not contain '..'"}}
+	var localized: String = save_path if save_path.begins_with("res://") else ProjectSettings.localize_path(save_path)
+	if not localized.begins_with("res://"):
+		return {"error": {"code": -32004, "message": "INVALID_PATH: save path must be inside the project"}}
+	return {"path": localized}
+
+
 func handle_save_scene(params: Dictionary) -> Dictionary:
 	var save_path: String = params.get("path", "")
+	var save_guard: Dictionary = validate_save_path(save_path)
+	if save_guard.has("error"):
+		return save_guard
+	if save_guard.has("path"):
+		save_path = String(save_guard["path"])
 	var ei := _get_ei()
 	if ei == null:
 		return {"error": {"code": -32000, "message": "EditorInterface not available"}}

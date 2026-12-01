@@ -5,6 +5,7 @@ import { resolve } from 'node:path';
 import {
   resolveEditorMethod,
   mergeTransformIntoParams,
+  mapNewPathToPath,
   ASSET_EDITOR_METHODS,
 } from '../../src/core/editor-method-map.js';
 
@@ -255,4 +256,15 @@ describe('editor-method-map pathParams declarations', () => {
       expect(got, `${tool}.${action}`).toEqual([...keys].sort());
     }
   });
+});
+
+// 2026-12-01 符号链接路径校验修复(任务 3):save_scene 的 TS 参数名是 new_path,
+// 插件 handle_save_scene 读的是 path——映射前校验器按 new_path 拦项目外路径,
+// transformArgs 把通过校验的值映射给插件,哑参数从此真正生效。
+it('save_scene 把 new_path 映射成插件读的 path', () => {
+  expect(resolveEditorMethod('scene', { action: 'save_scene' })?.transformArgs).toBe(mapNewPathToPath);
+  expect(mapNewPathToPath({ action: 'save_scene', new_path: 'res://scenes/a.tscn' }))
+    .toMatchObject({ new_path: 'res://scenes/a.tscn', path: 'res://scenes/a.tscn' });
+  expect(mapNewPathToPath({ action: 'save_scene' })).toEqual({ action: 'save_scene' });
+  expect(mapNewPathToPath({ new_path: 'res://a.tscn', path: 'res://b.tscn' }).path).toBe('res://b.tscn');
 });

@@ -33,7 +33,7 @@ beforeEach(() => {
   symlinkSync(join(proj, 'inside_target'), join(proj, 'link_in'), type);
   restore = isolatePathEnv({ allowed: [proj] });
   clearRegistry();
-  registerTools([{ name: 'scene', readonly: false, long_running: false }]);
+  registerTools([{ name: 'scene', readonly: false, long_running: false }, { name: 'asset', readonly: false, long_running: false }]);
   conn = makeMockConn();
   executor = new EditorToolExecutor(conn as unknown as ConstructorParameters<typeof EditorToolExecutor>[0], undefined, () => false);
 });
@@ -87,5 +87,17 @@ describe('EditorToolExecutor 路径参数守卫', () => {
     } finally {
       restoreUnrestricted();
     }
+  });
+  // 2026-12-01 任务 3:save_scene 的 new_path 此前是哑参数(插件读 path),映射前校验按 new_path 拦
+  it('save_scene: new_path 经链接 → 拒;项目内 → 转发时带上 path', async () => {
+    const bad = await executor.execute('scene', { action: 'save_scene', project_path: proj, new_path: 'res://link_out/a.tscn' });
+    expect(JSON.parse(textOf(bad)).error_code).toBe('PATH_NOT_ALLOWED');
+    await executor.execute('scene', { action: 'save_scene', project_path: proj, new_path: 'res://scenes/a.tscn' });
+    expect(conn.request.mock.calls[0][0]).toBe('save_scene');
+    expect(conn.request.mock.calls[0][1]).toMatchObject({ new_path: 'res://scenes/a.tscn', path: 'res://scenes/a.tscn' });
+  });
+  it('asset.save 另存到项目内尚不存在的路径 → 照常转发', async () => {
+    await executor.execute('asset', { action: 'save', project_path: proj, node_path: '.', resource_path: 'res://new_dir/a.tscn' });
+    expect(conn.request.mock.calls[0][0]).toBe('asset_save');
   });
 });

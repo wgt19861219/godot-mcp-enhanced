@@ -54,6 +54,13 @@ export function mergeTransformIntoParams(args: Args): Args {
   return { ...rest, params };
 }
 
+// save_scene:TS schema 的参数名是 new_path,插件读的是 path。校验器按 new_path 校验(在 transformArgs 之前),
+// 这里把通过校验的值映射过去。已带 path 的参数不动。
+export function mapNewPathToPath(args: Args): Args {
+  if (args.new_path !== undefined && args.path === undefined) return { ...args, path: args.new_path };
+  return args;
+}
+
 // animation_track 的 transform：TS action 是全名（add_track/add_keyframe/set_curve），
 // 编码「子域+短动作」;GD handler 按短动作 match（animation_track match add/remove;
 // animation_keyframe match add/remove/update）。此处把 action 改成 GD 期望的短名
@@ -66,7 +73,7 @@ export function shortenAction(shortAction: string): (args: Args) => Args {
 // editor 转发前经 routed-path-params.validateEditorForwardArgs 校验,拦截经
 // junction/符号链接指向项目外的显式路径与容器内 res:// 值。mode=path 是显式路径
 // 参数(含数组);mode=resource-values 是容器里任意深度的协议前缀字符串值。
-// save_scene 的 new_path→path 参数名错位(transformArgs)在任务 3 修,此处只声明校验。
+// save_scene 的 new_path→path 参数名错位由 transformArgs(mapNewPathToPath)修正(2026-12-01 任务 3)。
 const MAP: Record<string, Record<string, EditorMethodEntry>> = {
   asset: {
     create: { method: 'asset_create', transformArgs: mergeTransformIntoParams, pathParams: [{ key: 'material', mode: 'resource-values' }] },
@@ -86,7 +93,7 @@ const MAP: Record<string, Record<string, EditorMethodEntry>> = {
     instance_scene: { method: 'instance_scene', pathParams: [{ key: 'instance_path', mode: 'path' }, { key: 'properties', mode: 'resource-values' }] },
     set_instance_property: { method: 'set_instance_property', pathParams: [{ key: 'value', mode: 'resource-values' }] },
     open_scene: { method: 'open_scene', pathParams: [{ key: 'scene_path', mode: 'path' }] },
-    save_scene: { method: 'save_scene', pathParams: [{ key: 'new_path', mode: 'path' }] },
+    save_scene: { method: 'save_scene', transformArgs: mapNewPathToPath, pathParams: [{ key: 'new_path', mode: 'path' }] },
   },
   // CRITICAL(2026-07-13 协议断链): animation_track 工具 TS action 全名编码「子域+短动作」,
   // GD 按 method 分 handler → 按 action 映射到不同 method + shortenAction 转短名。
