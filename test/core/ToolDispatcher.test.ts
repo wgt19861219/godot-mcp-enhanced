@@ -1565,10 +1565,12 @@ describe('ToolDispatcher.handleCall', () => {
     const mockModule = { handleTool: vi.fn().mockResolvedValue(mockToolResult) };
     mockGetModuleForTool.mockReturnValue(mockModule);
     const routedErr = { content: [{ type: 'text' as const, text: JSON.stringify({ success: false, error: 'routed path rejected', error_code: 'PATH_NOT_ALLOWED' }) }], isError: true };
-    // 调用序:入口第 1.6 步对 confirm_and_execute 自身调用(默认 null)→ _confirmExecute 里
-    // 对 pending.args 的复检(第二次,返回错误)。用按次序的 Once,不用 mockImplementation——
-    // 本文件 beforeEach 只 clearAllMocks(不清实现),实现会泄漏到后续用例
-    mockValidateRoutedPathParams.mockReturnValueOnce(routedErr);
+    // 调用序:入口第 1.6 步对 confirm_and_execute 自身**先**调一次(第一次,返回 null,
+    // 放行进确认流)→ _confirmExecute 里对 pending.args 的复检(第二次,返回错误)。
+    // 两次都要显式排队——若只 mockReturnValueOnce(routedErr),队列值会被入口第 1.6 步
+    // 这次调用吃掉并当场短路,根本到不了复检(复审 2026-12-01 发现的假绿)。
+    // 不用 mockImplementation——本文件 beforeEach 只 clearAllMocks(不清实现),实现会泄漏到后续用例
+    mockValidateRoutedPathParams.mockReturnValueOnce(null).mockReturnValueOnce(routedErr);
     mockPeekToken.mockReturnValue({ toolName: 'scene', args: { action: 'open_scene', scene_path: 'res://x.tscn' }, wasTruncated: false });
     mockConsumeToken.mockReturnValue({ toolName: 'scene', args: { action: 'open_scene', scene_path: 'res://x.tscn' } });
     const dispatcher = createDispatcherForHandleCall({ readOnlyGuard: guard });
@@ -1582,6 +1584,10 @@ describe('ToolDispatcher.handleCall', () => {
     const parsed = JSON.parse(firstText) as { error_code?: string; error?: string };
     expect(parsed.error_code).toBe('PATH_NOT_ALLOWED');
     expect(parsed.error).toContain('routed path rejected');
+    // 复检确实发生:恰 2 次调用(入口 1.6 对 confirm_and_execute + _confirmExecute 对
+    // pending.args),第二次的 toolName 是 'scene'(zero-arg mock 签名,索引处 cast)
+    expect(mockValidateRoutedPathParams).toHaveBeenCalledTimes(2);
+    expect((mockValidateRoutedPathParams.mock.calls[1] as unknown[])[0]).toBe('scene');
     expect(mockModule.handleTool).not.toHaveBeenCalled();
   });
 
