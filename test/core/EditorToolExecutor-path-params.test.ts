@@ -5,6 +5,7 @@ import { tmpdir } from 'node:os';
 import { EditorToolExecutor } from '../../src/core/EditorToolExecutor.js';
 import { clearRegistry, registerTools } from '../../src/core/tool-registry.js';
 import { isolatePathEnv, asUnrestrictedPath } from '../helpers/path-isolation.js';
+import type { ToolResult } from '../../src/types.js';
 
 function makeMockConn() {
   return {
@@ -43,7 +44,10 @@ afterEach(() => {
   rmSync(root, { recursive: true, force: true });
 });
 
-const textOf = (r: { content: Array<{ text?: string }> }) => r.content[0].text ?? '';
+const textOf = (r: ToolResult) => {
+  const first = r.content[0];
+  return first && 'text' in first ? (first.text ?? '') : '';
+};
 
 describe('EditorToolExecutor 路径参数守卫', () => {
   it('open_scene 经链接指向项目外 → PATH_NOT_ALLOWED,不发给插件', async () => {
