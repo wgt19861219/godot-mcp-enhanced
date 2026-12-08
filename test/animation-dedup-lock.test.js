@@ -176,12 +176,12 @@ describe('生成脚本快照锁定(重构前基线)', () => {
       	node.set(key, val)
 
       func _mcp_res_path_ok(path: String) -> bool:
-      	if path.find(char(0)) != -1:
+      	if path.to_utf8_buffer().has(0) or path.find("%00") != -1:
       		return false
       	var decoded: String = path
       	if path.find("%") != -1:
       		decoded = path.uri_decode()
-      	if decoded.find(char(0)) != -1 or decoded.find("\\\\") != -1:
+      	if decoded.to_utf8_buffer().has(0) or decoded.find("%00") != -1 or decoded.find("\\\\") != -1:
       		return false
       	for part in decoded.substr(6).split("/"):
       		if part == ".." or part == ".":
@@ -380,12 +380,12 @@ describe('生成脚本快照锁定(重构前基线)', () => {
       	node.set(key, val)
 
       func _mcp_res_path_ok(path: String) -> bool:
-      	if path.find(char(0)) != -1:
+      	if path.to_utf8_buffer().has(0) or path.find("%00") != -1:
       		return false
       	var decoded: String = path
       	if path.find("%") != -1:
       		decoded = path.uri_decode()
-      	if decoded.find(char(0)) != -1 or decoded.find("\\\\") != -1:
+      	if decoded.to_utf8_buffer().has(0) or decoded.find("%00") != -1 or decoded.find("\\\\") != -1:
       		return false
       	for part in decoded.substr(6).split("/"):
       		if part == ".." or part == ".":
@@ -595,12 +595,12 @@ describe('生成脚本快照锁定(重构前基线)', () => {
       	node.set(key, val)
 
       func _mcp_res_path_ok(path: String) -> bool:
-      	if path.find(char(0)) != -1:
+      	if path.to_utf8_buffer().has(0) or path.find("%00") != -1:
       		return false
       	var decoded: String = path
       	if path.find("%") != -1:
       		decoded = path.uri_decode()
-      	if decoded.find(char(0)) != -1 or decoded.find("\\\\") != -1:
+      	if decoded.to_utf8_buffer().has(0) or decoded.find("%00") != -1 or decoded.find("\\\\") != -1:
       		return false
       	for part in decoded.substr(6).split("/"):
       		if part == ".." or part == ".":
@@ -812,12 +812,12 @@ describe('生成脚本快照锁定(重构前基线)', () => {
       	node.set(key, val)
 
       func _mcp_res_path_ok(path: String) -> bool:
-      	if path.find(char(0)) != -1:
+      	if path.to_utf8_buffer().has(0) or path.find("%00") != -1:
       		return false
       	var decoded: String = path
       	if path.find("%") != -1:
       		decoded = path.uri_decode()
-      	if decoded.find(char(0)) != -1 or decoded.find("\\\\") != -1:
+      	if decoded.to_utf8_buffer().has(0) or decoded.find("%00") != -1 or decoded.find("\\\\") != -1:
       		return false
       	for part in decoded.substr(6).split("/"):
       		if part == ".." or part == ".":
@@ -1028,12 +1028,12 @@ describe('生成脚本快照锁定(重构前基线)', () => {
       	node.set(key, val)
 
       func _mcp_res_path_ok(path: String) -> bool:
-      	if path.find(char(0)) != -1:
+      	if path.to_utf8_buffer().has(0) or path.find("%00") != -1:
       		return false
       	var decoded: String = path
       	if path.find("%") != -1:
       		decoded = path.uri_decode()
-      	if decoded.find(char(0)) != -1 or decoded.find("\\\\") != -1:
+      	if decoded.to_utf8_buffer().has(0) or decoded.find("%00") != -1 or decoded.find("\\\\") != -1:
       		return false
       	for part in decoded.substr(6).split("/"):
       		if part == ".." or part == ".":
@@ -1234,12 +1234,12 @@ describe('生成脚本快照锁定(重构前基线)', () => {
       	node.set(key, val)
 
       func _mcp_res_path_ok(path: String) -> bool:
-      	if path.find(char(0)) != -1:
+      	if path.to_utf8_buffer().has(0) or path.find("%00") != -1:
       		return false
       	var decoded: String = path
       	if path.find("%") != -1:
       		decoded = path.uri_decode()
-      	if decoded.find(char(0)) != -1 or decoded.find("\\\\") != -1:
+      	if decoded.to_utf8_buffer().has(0) or decoded.find("%00") != -1 or decoded.find("\\\\") != -1:
       		return false
       	for part in decoded.substr(6).split("/"):
       		if part == ".." or part == ".":
@@ -1444,12 +1444,12 @@ describe('生成脚本快照锁定(重构前基线)', () => {
       	node.set(key, val)
 
       func _mcp_res_path_ok(path: String) -> bool:
-      	if path.find(char(0)) != -1:
+      	if path.to_utf8_buffer().has(0) or path.find("%00") != -1:
       		return false
       	var decoded: String = path
       	if path.find("%") != -1:
       		decoded = path.uri_decode()
-      	if decoded.find(char(0)) != -1 or decoded.find("\\\\") != -1:
+      	if decoded.to_utf8_buffer().has(0) or decoded.find("%00") != -1 or decoded.find("\\\\") != -1:
       		return false
       	for part in decoded.substr(6).split("/"):
       		if part == ".." or part == ".":
@@ -1658,12 +1658,12 @@ describe('生成脚本快照锁定(重构前基线)', () => {
       	node.set(key, val)
 
       func _mcp_res_path_ok(path: String) -> bool:
-      	if path.find(char(0)) != -1:
+      	if path.to_utf8_buffer().has(0) or path.find("%00") != -1:
       		return false
       	var decoded: String = path
       	if path.find("%") != -1:
       		decoded = path.uri_decode()
-      	if decoded.find(char(0)) != -1 or decoded.find("\\\\") != -1:
+      	if decoded.to_utf8_buffer().has(0) or decoded.find("%00") != -1 or decoded.find("\\\\") != -1:
       		return false
       	for part in decoded.substr(6).split("/"):
       		if part == ".." or part == ".":

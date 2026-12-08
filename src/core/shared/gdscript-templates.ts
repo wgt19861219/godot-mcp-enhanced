@@ -204,14 +204,15 @@ export const SCENE_TREE_HEADER = [
   '',
   // D5 M1(终审 Important-2): load 前防护 ~15 行内联(拒绝语义,与 godot_operations.gd
   // _sanitize_res_path 同源——那边读文件面归一化后仍放行,这里属性注入面直接拒绝上报)。
-  // null byte(裸与 %00)/反斜杠(裸与 %5C)/percent-decode 后的 .. 或 . 段一律拒。
+  // null byte(裸与 %00/%2500)/反斜杠(裸与 %5C)/percent-decode 后的 .. 或 . 段一律拒。
+  // 不用 char(0): Godot 4.8+ 将 char(0) 升级为解析期 Parse Error,且 uri_decode 遇 %00 会截断。
   'func _mcp_res_path_ok(path: String) -> bool:',
-  '	if path.find(char(0)) != -1:',
+  '	if path.to_utf8_buffer().has(0) or path.find("%00") != -1:',
   '		return false',
   '	var decoded: String = path',
   '	if path.find("%") != -1:',
   '		decoded = path.uri_decode()',
-  '	if decoded.find(char(0)) != -1 or decoded.find("\\\\") != -1:',
+  '	if decoded.to_utf8_buffer().has(0) or decoded.find("%00") != -1 or decoded.find("\\\\") != -1:',
   '		return false',
   '	for part in decoded.substr(6).split("/"):',
   '		if part == ".." or part == ".":',

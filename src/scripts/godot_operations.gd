@@ -1073,8 +1073,8 @@ func _is_safe_property(prop_name: String) -> bool:
 
 
 func _sanitize_res_path(path: String) -> String:
-	# Null byte check
-	if path.find(char(0)) != -1:
+	# Null byte check (avoid char(0): Godot 4.8+ rejects char(0) as Parse Error; also catch %00 before uri_decode truncates)
+	if path.to_utf8_buffer().has(0) or path.find("%00") != -1:
 		return "res://"
 	# Normalize backslashes to forward slashes
 	var normalized_path = path.replace("\\", "/")
@@ -1085,6 +1085,8 @@ func _sanitize_res_path(path: String) -> String:
 		var test: String = normalized_path.uri_decode()
 		if test != null:
 			decoded = test
+	if decoded.to_utf8_buffer().has(0) or decoded.find("%00") != -1:
+		return "res://"
 	normalized_path = decoded
 	# Ensure res:// prefix
 	var full = normalized_path if normalized_path.begins_with("res://") else "res://" + normalized_path

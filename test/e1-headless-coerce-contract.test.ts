@@ -1,5 +1,6 @@
 import { describe, it, expect } from 'vitest';
-import { readFileSync } from 'node:fs';
+import { readFileSync, readdirSync } from 'node:fs';
+import { join } from 'node:path';
 import { SCENE_TREE_HEADER } from '../src/core/shared/gdscript-templates.js';
 import { genPropertyLines } from '../src/tools/ui/types.js';
 import { genUiCreateControlScript, genUiContainerAddScript } from '../src/tools/ui/ui-create.js';
@@ -228,9 +229,11 @@ describe('D5: headless ui 属性 coerce helper(_mcp_set_prop, gdscript-templates
   it('D5-j: res:// load 前过 _mcp_res_path_ok 防护,非法路径 → prop_error 跳过不 load', () => {
     const start = SCENE_TREE_HEADER.indexOf('func _mcp_set_prop');
     const s = SCENE_TREE_HEADER.slice(start);
-    // 防护 helper 存在,覆盖 null byte / 反斜杠 / percent-decode / 穿越段四向量
+    // 防护 helper 存在,覆盖 null byte(含 %00,禁 char(0) 以兼容 Godot 4.8+) / 反斜杠 / percent-decode / 穿越段四向量
     expect(s.includes('func _mcp_res_path_ok'), '缺 _mcp_res_path_ok 防护 helper').toBe(true);
-    expect(s.includes('char(0)'), '缺 null byte 防护').toBe(true);
+    expect(s.includes('to_utf8_buffer().has(0)'), '缺 null byte 防护').toBe(true);
+    expect(s.includes('"%00"'), '缺 %00 null byte 防护').toBe(true);
+    expect(s.includes('char(0)'), '禁止使用 Godot 4.8+ Parse Error 的 char(0)').toBe(false);
     expect(s.includes('uri_decode()'), '缺 percent-decode 防护').toBe(true);
     expect(s.includes('"\\\\"'), '缺反斜杠防护').toBe(true);
     expect(s.includes('".."'), '缺 .. 穿越段拒绝').toBe(true);
@@ -255,5 +258,27 @@ describe('D5: headless ui 属性 coerce helper(_mcp_set_prop, gdscript-templates
     expect(s.includes(branchLine), 'Object 分支条件应收任意 String(非 res:// 也进分支报错)').toBe(true);
     const branchIdx = s.indexOf(branchLine);
     expect(s.indexOf('expects Resource, got plain String')).toBeGreaterThan(branchIdx);
+  });
+
+  // 2026-12-08 Godot 4.8-rc2 实测: char(0) 升级为解析期 Parse Error
+  // ("Invalid argument for char() function: 0 is not a valid character code.")
+  it('Godot 4.8+ 兼容: 全仓 src/scripts 与 addons 下所有 .gd 不含 char(0)', () => {
+    const walk = (dir: string): string[] => {
+      const out: string[] = [];
+      for (const entry of readdirSync(dir, { withFileTypes: true })) {
+        const full = join(dir, entry.name);
+        if (entry.isDirectory()) out.push(...walk(full));
+        else if (entry.name.endsWith('.gd')) out.push(full);
+      }
+      return out;
+    };
+    const gdFiles = [...walk('src/scripts'), ...walk('addons/godot_mcp_server')];
+    expect(gdFiles.length).toBeGreaterThan(0);
+    const offenders = gdFiles.filter((f) =>
+      readFileSync(f, 'utf8')
+        .split(/\r?\n/)
+        .some((line) => !line.trimStart().startsWith('#') && /\bchar\(\s*0\s*\)/.test(line)),
+    );
+    expect(offenders).toEqual([]);
   });
 });

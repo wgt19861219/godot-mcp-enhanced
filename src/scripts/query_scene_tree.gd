@@ -126,13 +126,15 @@ func _output_error(msg: String) -> void:
 # 2026-08-07 审查 P2 修复：scene_path traversal 过滤（对齐 godot_operations.gd:761 _sanitize_res_path）。
 # 此脚本是独立 spawn 进程，无法跨文件调用，本地副本。改 _sanitize_res_path 时同步此处。
 func _sanitize_scene_path(path: String) -> String:
-	if path.find(char(0)) != -1:
+	if path.to_utf8_buffer().has(0) or path.find("%00") != -1:
 		return "res://"
 	var normalized = path.replace("\\", "/")
 	if normalized.find("%") != -1:
 		var test = normalized.uri_decode()
 		if test != null:
 			normalized = test
+	if normalized.to_utf8_buffer().has(0) or normalized.find("%00") != -1:
+		return "res://"
 	var full = normalized if normalized.begins_with("res://") else "res://" + normalized
 	var parts = full.substr(6).split("/")
 	var result_parts = []
