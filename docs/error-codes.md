@@ -13,8 +13,8 @@
 | code | category | retryable | 语义 | 典型自愈动作 |
 |------|----------|-----------|------|--------------|
 | NOT_CONNECTED | connection | true | 编辑器/bridge 未连接，重连后可成功 | 稍候重试；确认编辑器/游戏已启动 |
-| BRIDGE_NOT_CONNECTED | connection | true | Bridge 未连接（未安装/游戏未运行/密钥不匹配） | `game_bridge_install` + 确认游戏运行后重试 |
-| EDITOR_NOT_CONNECTED | connection | true | editor 插件未连接（需 launch_editor/安装插件） | `launch_editor` 或安装插件后重试 |
+| BRIDGE_NOT_CONNECTED | connection | true | Bridge 未连接（未安装/游戏未运行/密钥不匹配）。端口监听进程不属于当前用户或核验不了时拒绝明文认证，message 以 `[PEER_UNVERIFIED]` 开头（2026-12-07） | `game_bridge_install` + 确认游戏运行后重试；`[PEER_UNVERIFIED]` 时排查端口占用（换 `GODOT_MCP_BRIDGE_PORT` 起点或升级 bridge 后走 challenge-response） |
+| EDITOR_NOT_CONNECTED | connection | true | editor 插件未连接（需 launch_editor/安装插件）。连接失败的 detail 含 `[PEER_UNVERIFIED]` 表示端口被不属于当前用户的进程占用，已拒绝明文认证（2026-12-07） | `launch_editor` 或安装插件后重试；`[PEER_UNVERIFIED]` 时释放端口或用 `GODOT_EDITOR_PORT` 指向插件实际端口 |
 | BRIDGE_TIMEOUT | timeout | true | Bridge 请求超时（outcome 未知，重试须传同一 requestId 幂等） | 查游戏报错（`get_errors`）后同 requestId 重试 |
 | TIMEOUT | timeout | true | 操作超时（handler 内部业务超时） | 加大 timeout 参数或拆小操作后重试 |
 | TOOL_DEADLINE_EXCEEDED | timeout | true | 超过 dispatcher 全局 deadline 兜底（handler 忘写内部超时） | 拆小任务；检查是否有挂起等待 |

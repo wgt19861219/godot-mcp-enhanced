@@ -233,7 +233,7 @@ read_scene / read_script → 理解结构 → write_script / edit_script
 >
 > **怎么按名找到工具**:下表「工具」列绝大多数是 **action 名**(如 `read_scene`),实际调用时作为对应**顶层工具**的 `action` 参数传入——`read_scene`/`quick_scene` 走 `scene` 工具,`read_script`/`write_script` 走 `script` 工具,以此类推(顶层工具名 = 域名词:`scene`/`script`/`runtime`/`validation`/`game` 等 46 个)。action 命名存在三种历史语序(`read_scene`/`tilemap_read`/裸 `read`),不确定时让 AI 先查 `help` 工具(46 工具全覆盖 + 拼写纠错)。
 >
-> **默认 profile 可见性**:默认 `basic` profile 的 `tools/list` 返回 **26/46** 个工具(2026-10-01 真实 stdio 冒烟实测,与 `setActiveGroups` 静态展开一致;此前文档写 29/46 系把 ALWAYS_ALLOWED 恒可调用项误计入可见数——`manage_tools`/`testing`/`csv_to_resources` 恒允许**调用**但不在默认 `tools/list` 列表,语义见 `src/core/tool-registry.ts` 的 `isToolAllowed`);`ui`/`tilemap`/`physics`/`nav`/`editor`/`debug`/`dap`/`asset`/`blender`/`engine`/实例管理(`godot_list_instances` 等)/`android`/`translation`/`uid` 等域默认不可见,用 `GODOT_MCP_PROFILE=full` 启动或 AI 运行时 `manage_tools activate <组>` 动态开启(详见环境变量表与 G7 说明)。
+> **默认 profile 可见性**:默认 `basic` profile 的 `tools/list` 返回 **27 条**(2026-12-07 真实 stdio 冒烟实测:46 个顶层工具里的 26 个,加内联工具 `confirm_and_execute`;2026-10-01 的复核把此前误写的 29/46 更正为 26/46,系把 ALWAYS_ALLOWED 恒可调用项误计入可见数——`testing`/`csv_to_resources` 恒允许**调用**但不在默认 `tools/list` 列表,语义见 `src/core/tool-registry.ts` 的 `isToolAllowed`。`manage_tools` 自 2026-12-07 起归入 `core` 组、在所有预置 profile 下可见:它是运行时启停工具组的入口,不在列表里客户端就调不到);`ui`/`tilemap`/`physics`/`nav`/`editor`/`debug`/`dap`/`asset`/`blender`/`engine`/实例管理(`godot_list_instances` 等)/`android`/`translation`/`uid` 等域默认不可见,用 `GODOT_MCP_PROFILE=full` 启动或 AI 运行时 `manage_tools activate <组>` 动态开启(详见环境变量表与 G7 说明)。
 >
 > **每个工具的完整文档**(参数逐个说明/示例)在 [docs/tools/](https://github.com/wgt19861219/godot-mcp-enhanced/blob/master/docs/tools/) 目录(46 篇,随 npm 分发);工作流教程/故障排查/环境变量详解见 **[使用指南](https://github.com/wgt19861219/godot-mcp-enhanced/blob/master/docs/使用指南.md)**。
 >
@@ -715,7 +715,7 @@ npx godot-mcp-enhanced rules --paths "D:/proj/A;D:/proj/B"
 | `GODOT_MCP_INSTALL_TAG` | CLI `install` 固定版本 tag(如 `4.7.2-stable`,跳过 latest 查询;测试/复现用) | 未设(latest) |
 | `GODOT_MCP_PROFILE` | 工具 profile(basic/lite/minimal/full/bridge_dev/3d_dev 或逗号组名)。**默认 basic**(BREAKING from full;lite 9 组省 ~60% context,RCE action 经 action-gate 默认 gated)。回退全量:`GODOT_MCP_PROFILE=full` 或 `--profile=full` | `basic` |
 | `GODOT_MCP_AUDIT_CODE` | `true`=审计日志记录所执行 GDScript 的代码内容(默认不记录;开启后字符串字面量已脱敏防 secret 泄露) | `false` |
-| `GODOT_MCP_BRIDGE_REQUIRE_CR_AUTH` | `true`=强制 bridge challenge-response 握手,拒绝明文降级(别名 `GODOT_MCP_REQUIRE_CR_AUTH`;多用户/不可信环境防伪造 bridge 响应) | `false`(本地回环明文可过) |
+| `GODOT_MCP_BRIDGE_REQUIRE_CR_AUTH` | `true`=强制 bridge challenge-response 握手,拒绝明文降级(别名 `GODOT_MCP_REQUIRE_CR_AUTH`;多用户/不可信环境防伪造 bridge 响应) | `false`(旧版 bridge 可明文降级;2026-12-07 起降级前先核验端口监听进程属于当前用户,不是本人或核验不了则拒绝并返回 `PEER_UNVERIFIED`) |
 | `GODOT_MCP_INFLIGHT_DIR` | inflight 执行登记目录覆盖(默认 `~/.godot-mcp`;测试注入隔离目录用) | `~/.godot-mcp` |
 | `GODOT_MCP_INFLIGHT_LOG` | `0`=关闭 inflight 报丧日志(执行中断/进程死亡时的孤儿执行提示) | 开 |
 | `GODOT_MCP_OVERRIDES` | 分号分隔的 override 脚本路径(启动时注入为 MCPOVERRIDE_* autoload;与 CLI `--overrides` 等价) | 未设 |
