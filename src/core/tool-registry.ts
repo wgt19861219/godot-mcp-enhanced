@@ -164,7 +164,13 @@ export interface ToolGroupDef {
 
 /** Tool groups for fine-grained profile configuration. Count verified by test/tool-groups.test.js (number omitted here to avoid drift as groups are added). */
 export const TOOL_GROUPS: Record<string, ToolGroupDef> = {
-  core:       { description: '核心工具', tools: ['project', 'scene', 'script', 'runtime', 'validation', 'confirm_and_execute', 'godot_get_context', 'runtime_assert', 'help', 'audit'], requires: [], protected: true },
+  // manage_tools(2026-12-07)归入 core:它是运行时启停工具组的唯一入口。不属于任何组时会被
+  // profile 过滤(只留"组展开得出的工具")滤出 tools/list——恒允许清单只管"可调"不管
+  // "可见",而 MCP 客户端只允许调用 tools/list 里出现过的工具,于是 basic 等非 full profile
+  // 下"运行时 activate 动态开启"和降级后的 reconnect 都调不到。
+  // (本注释避开写恒允许清单的导出名:test/regression/defects.ts 的 asset-android-tool-orphan
+  //  探测器以该名字在本文件里的首次出现作为截取终点。)
+  core:       { description: '核心工具', tools: ['project', 'scene', 'script', 'runtime', 'validation', 'confirm_and_execute', 'godot_get_context', 'runtime_assert', 'help', 'audit', 'manage_tools'], requires: [], protected: true },
   editor:     { description: '编辑器', tools: ['editor'], requires: ['editor'] },
   bridge:     { description: 'Game Bridge', tools: ['game', 'qa'], requires: ['bridge'] },
   animation:  { description: '动画系统', tools: ['animation', 'animtree', 'animation_track'], requires: [] },

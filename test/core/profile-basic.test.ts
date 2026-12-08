@@ -35,6 +35,18 @@ describe('G7 basic profile(默认省 context)', () => {
     const basic = resolveProfile('basic');
     const coreTools = expandGroups(['core']);
     for (const t of coreTools) expect(basic.has(t)).toBe(true);
+    // 2026-12-07:显式断言。manage_tools 此前不在任何组里,上面的循环对它是空转(标题与实现不符)。
+    expect(basic.has('manage_tools')).toBe(true);
+    expect(basic.has('help')).toBe(true);
+  });
+
+  // 2026-12-07:manage_tools 是运行时启停工具组的唯一入口。不属于任何组时会被 profile 过滤
+  // (getFilteredTools 只留"组展开得出的工具")滤出 tools/list——ALWAYS_ALLOWED 只管可调不管可见,
+  // 而客户端只允许调用 tools/list 里出现过的工具。修复:归入 core 组(每个预置 profile 都含)。
+  it('每个预置 profile 的展开集都含 manage_tools', () => {
+    for (const name of Object.keys(PROFILES)) {
+      expect(resolveProfile(name).has('manage_tools'), name).toBe(true);
+    }
   });
 
   it('PROFILES 含 basic(7 preset: full/lite/basic/minimal/slim/bridge_dev/3d_dev)', () => {

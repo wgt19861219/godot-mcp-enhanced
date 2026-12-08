@@ -29,8 +29,9 @@ export function extractCapabilities(projectRoot: string): ToolCapability[] {
 
   const defs = getAllToolDefinitions();
   return defs.map(tool => {
-    // R2-I-1: manage_tools 在 ALWAYS_ALLOWED 但不在 TOOL_GROUPS → 兜底归 core（语义：操作 tool-registry 内存状态，core 组 protected）。
-    const group = getGroupForTool(tool.name) ?? (tool.name === 'manage_tools' ? 'core' : 'unknown');
+    // 不在任何工具组里的工具归 unknown。manage_tools 自 2026-12-07 起就在 TOOL_GROUPS 的 core 组里,
+    // 原先为它单独写的兜底(不在组里时按 core 计,R2-I-1)随之移除——矩阵输出不变。
+    const group = getGroupForTool(tool.name) ?? 'unknown';
     const meta = getToolMeta(tool.name);
     const readonly = meta?.readonly ?? false;
     const longRunning = meta?.long_running ?? false;

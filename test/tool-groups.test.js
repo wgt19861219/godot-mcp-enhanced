@@ -202,7 +202,7 @@ describe('tool-registry groups and profiles', () => {
       expect(LITE_TOOLS.has('validation')).toBe(true);
     });
 
-    it('MINIMAL_TOOLS should contain only core 10 tools', () => {
+    it('MINIMAL_TOOLS should contain only core 11 tools', () => {
       expect(MINIMAL_TOOLS.has('project')).toBe(true);
       expect(MINIMAL_TOOLS.has('scene')).toBe(true);
       expect(MINIMAL_TOOLS.has('script')).toBe(true);
@@ -214,7 +214,10 @@ describe('tool-registry groups and profiles', () => {
       expect(MINIMAL_TOOLS.has('help')).toBe(true);
       // C-1 (2026-08-14): audit 归入 core 组(修复游离 TOOL_GROUPS 生产 bug),9→10
       expect(MINIMAL_TOOLS.has('audit')).toBe(true);
-      expect(MINIMAL_TOOLS.size).toBe(10);
+      // 2026-12-07: manage_tools 归入 core 组,10→11。它此前不属于任何组,被 profile 过滤滤出
+      // tools/list(真实 stdio 冒烟:默认 basic 26→27 条),客户端调不到就无法运行时 activate。
+      expect(MINIMAL_TOOLS.has('manage_tools')).toBe(true);
+      expect(MINIMAL_TOOLS.size).toBe(11);
     });
   });
 });
