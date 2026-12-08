@@ -76,23 +76,31 @@ describe.skipIf(!hasGodot)('D6 e2e: run_tests 分片 + GODOT_TEST_MODE 透传(GU
     expect(fileCounts).toEqual([2, 1]);
   }, 180_000);
 
-  it('GODOT_TEST_MODE 透传: shell 设了 → ENVMARK:1;未设 → ENVMARK: 空(非注入)', async () => {
+  it('GODOT_TEST_MODE 默认注入与覆写: 未设 → ENVMARK:1; 显式 0 → ENVMARK: 空; 自定义值 → 原样透传', async () => {
     const wasSet = process.env.GODOT_TEST_MODE;
     try {
-      process.env.GODOT_TEST_MODE = '1';
-      const withEnv = shardTextOf(await handleTool('runtime', {
-        action: 'run_tests', project_path: FIXTURE, shards: 2, quit_flag: 'gexit',
-      }, makeCtx()));
-      const outWith = withEnv.shard_results.map((s: { raw_output: string }) => s.raw_output).join('\n');
-      expect(outWith).toContain('ENVMARK:1');
-
       delete process.env.GODOT_TEST_MODE;
-      const withoutEnv = shardTextOf(await handleTool('runtime', {
+      const defaultEnv = shardTextOf(await handleTool('runtime', {
         action: 'run_tests', project_path: FIXTURE, shards: 2, quit_flag: 'gexit',
       }, makeCtx()));
-      const outWithout = withoutEnv.shard_results.map((s: { raw_output: string }) => s.raw_output).join('\n');
-      expect(outWithout).toContain('ENVMARK:');
-      expect(outWithout).not.toContain('ENVMARK:1');
+      const outDefault = defaultEnv.shard_results.map((s: { raw_output: string }) => s.raw_output).join('\n');
+      expect(outDefault).toContain('ENVMARK:1');
+
+      process.env.GODOT_TEST_MODE = '0';
+      const optOutEnv = shardTextOf(await handleTool('runtime', {
+        action: 'run_tests', project_path: FIXTURE, shards: 2, quit_flag: 'gexit',
+      }, makeCtx()));
+      const outOptOut = optOutEnv.shard_results.map((s: { raw_output: string }) => s.raw_output).join('\n');
+      expect(outOptOut).toContain('ENVMARK:');
+      expect(outOptOut).not.toContain('ENVMARK:1');
+      expect(outOptOut).not.toContain('ENVMARK:0');
+
+      process.env.GODOT_TEST_MODE = 'ci_custom';
+      const customEnv = shardTextOf(await handleTool('runtime', {
+        action: 'run_tests', project_path: FIXTURE, shards: 2, quit_flag: 'gexit',
+      }, makeCtx()));
+      const outCustom = customEnv.shard_results.map((s: { raw_output: string }) => s.raw_output).join('\n');
+      expect(outCustom).toContain('ENVMARK:ci_custom');
     } finally {
       if (wasSet === undefined) delete process.env.GODOT_TEST_MODE;
       else process.env.GODOT_TEST_MODE = wasSet;

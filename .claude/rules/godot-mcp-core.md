@@ -54,8 +54,8 @@ godot-mcp-enhanced 提供 46 个 MCP 工具（279 个 action，权威数据见 d
 ### edit_script — 脚本编辑
 
 - **优先使用 search_and_replace**：基于内容匹配，对行号偏移鲁棒，CRLF 安全。**⚠️ 不要使用 Claude 内置 Edit 工具编辑 .gd 文件**——内置 Edit 无法正确处理 GDScript 的 tab 缩进，匹配率极低。始终使用 MCP 的 `edit_script` + `search_and_replace` 参数。
-- **search_and_replace 免确认**：使用 `search_and_replace` 模式的 `edit_script` 无需 confirmation token，直接执行，减少 API 调用。
-- **行范围模式**（start_line/end_line）：仅在 search_and_replace 无法使用时（如批量重复修改）。仍需 confirmation token。
+- **确认机制**：`edit_script`（含 `search_and_replace` 与行范围模式）属于写盘操作，均需经过 `confirm_and_execute` 确认令牌（`guard.ts` 安全收紧：`search_and_replace` 可写入任意内容，不免确认）。
+- **行范围模式**（start_line/end_line）：仅在 search_and_replace 无法使用时（如批量重复修改）。
 - **indent_mode**：`smart`（推荐）自动对齐缩进；`raw` 仅在确认缩进正确时使用。
 - **verify_content**：提供期望内容作为守卫，防止过时的行号编辑。
 
@@ -166,7 +166,8 @@ Headless 模式下场景截图可能完全空白——headless 进程默认用 *
 - **orphan 扫描会话隔离（多会话安全，v0.x+）**：`stop_project` 的 orphan 清理**默认只清本会话 `run_project` 启动过、脱离管理且仍存活的 Godot 进程**（按 PID 集合，无任何 env 可开全系统兜底）。多个并发会话操作同一项目时，互不误杀对方的编辑器/游戏进程。`launch_editor` 启动的编辑器**不纳入** orphan 清理（detached，用户有意长期运行，永不被自动杀）。崩溃恢复（MCP server 重启后内存 PID 集合丢失）不走 `stop_project`，走**启动时清理**：设环境变量 `GODOT_MCP_STARTUP_CLEANUP=true`（feature flag，默认关）后重启 MCP server——启动 sweep 先清死 pid 的 bridge registry 心跳条目（默认面，v0.36.8+），flag 开时再执行两层 Godot 进程清理（第一层 PID 集合毫秒级 + 第二层全系统扫描 15s，按项目目录匹配、跳过 --editor）并连带清死实例 secret。⚠️ 旧名 `GODOT_MCP_FULL_SYSTEM_SCAN` 是无消费者的历史 env 名，设了不生效。**默认关非缺陷，是多会话安全的 opt-in 有意设计（B9）**——全系统扫描按目录匹配会清所有匹配的 Godot，多会话环境慎开。
 - **load_autoloads=true 片段模式差异**：`load_autoloads=true` 时片段包装为 `extends Node`（非 `extends SceneTree`），`get_root()` 不可用。需要手写 `extends SceneTree` 完整类模式来访问 SceneTree API。
 - **load_autoloads autoload 层级**：`load_autoloads=true` 时 autoload 节点不直接挂在 `get_root()` 下，而是通过 autoload 系统加载。使用 `Engine.get_main_loop().get_root().get_node("autoload/Xxx")` 访问。
-- **remove_node 路径格式**：使用 `父名#子名` 格式（如 `Main#ValidationLabel`），而非 `/` 分隔路径。先用 `query_scene_tree` 确认节点名。
+- **remove_node 路径格式**：使用标准 NodePath `/` 分隔路径（如 `ButtonStart/LabelStart` 或 `Main/ValidationLabel`），先用 `query_scene_tree` 确认节点路径；headless 引擎路径对历史文档曾写过的 `父名#子名` 写法仍做回退兼容。
+- **headless 工具默认注入 GODOT_TEST_MODE=1**：会拉起项目进程的 headless 工具（`scene` 引擎路径 / `validate_scripts` / `execute_gdscript` / `ui_*` / `run_tests` / `screenshot`）默认注入 `GODOT_TEST_MODE=1`，防止项目 autoload 的登录首存改写玩家真实 `user://` 存档（外部显式设 `GODOT_TEST_MODE=0` 可关闭）；`run_project` 与 `launch_editor` 不自动注入。
 - **ui_build_layout 必须传 scene_path**：不传 `scene_path` 会报错 "Failed to load scene"。所有 `ui_build_layout` 调用必须包含 `scene_path` 参数。
 - **screenshot analyze 返回格式**：`screenshot(action=analyze)` 返回图片 base64 数据（非文字描述），需配合 `image_path` 参数指定本地 PNG/JPG 文件路径。它不会自动对截图做 AI 文字分析，而是将图片数据返回给调用方做视觉检查。
 - **findGodot 缓存 + env 固化（M3, v0.18.x+）**：`findGodot` 首次解析后缓存（`_pathCache`），且 Node 进程 env 启动时固化。改 `GODOT_PATH` 环境变量后**需重启 MCP 服务端**才生效（env 进程级 + 缓存双固化；若新 env 未注入则 fallback PATH 上的 godot）。项目级覆盖用 `.godot/mcp-godot.json` 的 `godot_path` 或 project.godot `[godot_mcp]` 段（优先于 env，且每项目独立缓存）。

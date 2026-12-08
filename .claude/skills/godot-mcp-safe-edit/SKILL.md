@@ -10,7 +10,7 @@ description: "安全编辑 edit_script search_and_replace validate_scripts 确�
 **何时用**：编辑 `.gd`/`.tscn`、删节点、执行危险操作时。
 
 **checklist**：
-- [ ] 1. `edit_script` **优先 search_and_replace**（内容匹配、行号偏移鲁棒、CRLF 安全、免确认 token）；**禁用内置 Edit 工具改 .gd**（tab 缩进匹配率极低）
+- [ ] 1. `edit_script` **优先 search_and_replace**（内容匹配、行号偏移鲁棒、CRLF 安全，写盘仍需确认令牌）；**禁用内置 Edit 工具改 .gd**（tab 缩进匹配率极低）
 - [ ] 2. 改 `.gd` 后必跑 `validate_scripts`（验证语法）
 - [ ] 3. headless 改盘 + editor 开同场景 → Ctrl+S 覆盖风险：建议 editor 内 Reload 场景或关闭该场景后再操作
 - [ ] 4. 危险操作（`remove_node` 等）需显式确认令牌
