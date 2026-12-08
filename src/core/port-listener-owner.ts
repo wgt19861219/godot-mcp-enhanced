@@ -13,11 +13,11 @@
 // 1) 同一用户下的其他工具(比如别的 MCP bridge 占了 9090)仍会通过核验;这里收窄的是"其他用户的
 //    本机进程"这一面。要彻底关闭明文降级,用 GODOT_MCP_EDITOR_REQUIRE_CR_AUTH /
 //    GODOT_MCP_BRIDGE_REQUIRE_CR_AUTH=true。
-// 2) macOS 非 root 下 `lsof -t` 只列出当前用户进程且不带绑定地址——若同端口当前用户绑定通配地址
-//    (如 0.0.0.0/[::])而另一用户精准绑定 127.0.0.1,非 root lsof 看不到他人套接字。这是无特权
-//    macOS 进程的固有边界。
+// 2) macOS 非 root 下 `lsof -Fpun` 只看得到当前用户进程,因此要求至少有一条监听记录精确绑定在
+//    127.0.0.1:<port> 或 [::1]:<port>(无 SO_REUSEPORT 时其他用户无法重复绑定同一精确回环地址);
+//    仅绑定通配地址(*:<port> / 0.0.0.0:<port>)时保守判 unknown(防他用户抢绑精确回环地址)。
 //
-// 查询走子进程,只产出三态结论,不抛错。与 src/web-gui/server.ts 的端口归属探测同类但各自独立:
+// 只产出三态结论,不抛错。与 src/web-gui/server.ts 的端口归属探测同类但各自独立:
 // 那边只取 pid 供 kill 前比对,这边要的是"属主是不是我"。
 
 import { execFile } from 'node:child_process';
@@ -180,48 +180,174 @@ const readUidDefault: UidReader = async (pid, run) => {
 };
 
 /**
- * POSIX 判定。me = 当前用户 uid;useSs = 是否先试 ss(Linux 有 iproute2,macOS 没有)。
- * 单独导出并收齐平台相关依赖,是为了能在任何平台上用注入的命令结果测试这条路径。
- * - Linux (`useSs=true`): `ss -tlnpH` 成功时按行检验——只要有任一监听行缺失 pid(非 root 看到
- *   的他用户套接字),直接 unknown,不回落 lsof 以免非 root lsof 掩盖他人套接字;仅当 `ss` 命令
- *   本身不可用/失败时才回落 lsof。
- * - 多监听者保守优先级与 Windows 对齐:other > unknown > self。
+ * 解析 Linux `/proc/net/tcp` 或 `/proc/net/tcp6` 内容,提取目标端口上所有处于
+ * `0A`(TCP_LISTEN)状态的套接字 uid。
+ *
+ * 内核表格列序: `sl local_address rem_address st tx:rx tr:tm retrnsmt uid ...`
+ * - `local_address` 冒号后为 4 位十六进制主机端口(IPv4 与 IPv6 相同,均按 base-16 解析);
+ * - `st` 为 `0A` 表示监听态;
+ * - `uid`(第 8 列,索引 7)由内核直接给出,非 root 进程同样可读且列出机器上全部用户的监听套接字。
+ */
+export function parseProcNetTcpListeners(text: string, port: number): { uids: number[]; hasInvalid: boolean } {
+  const uids: number[] = [];
+  let hasInvalid = false;
+  for (const rawLine of text.split(/\r?\n/)) {
+    const line = rawLine.trim();
+    if (!line) continue;
+    const fields = line.split(/\s+/);
+    // 跳过表头行(如 "sl local_address ...");数据行首列恒为 "<slot>:"
+    if (!/^\d+:$/.test(fields[0] ?? '')) continue;
+    if ((fields[3] ?? '').toUpperCase() !== '0A') continue;
+    const localAddr = fields[1] ?? '';
+    const colon = localAddr.lastIndexOf(':');
+    if (colon < 0) {
+      hasInvalid = true;
+      continue;
+    }
+    const hexPort = localAddr.slice(colon + 1);
+    if (!/^[0-9a-fA-F]+$/.test(hexPort)) {
+      hasInvalid = true;
+      continue;
+    }
+    if (Number.parseInt(hexPort, 16) !== port) continue;
+    const rawUid = fields[7] ?? '';
+    if (!/^\d+$/.test(rawUid)) {
+      hasInvalid = true;
+      continue;
+    }
+    uids.push(Number.parseInt(rawUid, 10));
+  }
+  return { uids, hasInvalid };
+}
+
+export interface ProcNetSnapshot {
+  /** `/proc/net/tcp` 可读(true 时由 /proc/net 独立裁决,不再回落子进程) */
+  available: boolean;
+  /** `/proc/net/tcp6` 存在但读取失败等半残状态 → 必须 fail-closed 返回 unknown */
+  partialError?: boolean;
+  tcp: string;
+  tcp6: string;
+}
+
+export type ProcNetReader = () => ProcNetSnapshot;
+
+const readProcNetDefault: ProcNetReader = () => {
+  if (!existsSync('/proc/net/tcp')) {
+    return { available: false, tcp: '', tcp6: '' };
+  }
+  let tcp = '';
+  try {
+    tcp = readFileSync('/proc/net/tcp', 'utf-8');
+  } catch {
+    return { available: false, tcp: '', tcp6: '' };
+  }
+  let tcp6 = '';
+  if (existsSync('/proc/net/tcp6')) {
+    try {
+      tcp6 = readFileSync('/proc/net/tcp6', 'utf-8');
+    } catch {
+      return { available: true, partialError: true, tcp, tcp6: '' };
+    }
+  }
+  return { available: true, tcp, tcp6 };
+};
+
+/**
+ * 解析 `lsof -nP -iTCP:<port> -sTCP:LISTEN -Fpun` 机器可读输出:
+ * - `p<pid>`: 开启一条进程记录(复位当前 uid,防止串条)
+ * - `u<uid>`: 该进程的十进制 UID
+ * - `n<addr>`: 该进程在此端口上的监听地址(如 `127.0.0.1:9090`、`[::1]:9090`、`*:9090`)
+ *
+ * 保守语义:
+ * 1) 任一监听条目的 uid 与当前用户不同 → `other`(优先级最高,other > unknown > self);
+ * 2) 任一条目缺 uid / uid 非法 → `unknown`;
+ * 3) 非 root 下 lsof 仅展示当前用户进程,因此必须至少有一条精确绑定在回环地址
+ *    (`127.0.0.1:<port>` 或 `[::1]:<port>`),防当前用户绑 `*:port` 而他用户抢绑 `127.0.0.1:port`
+ *    的同端口双绑劫持;只见通配地址或零记录 → `unknown`。
+ */
+export function parseLsofListeners(stdout: string, port: number, me: number): ListenerOwner {
+  const loopbackV4 = `127.0.0.1:${port}`;
+  const loopbackV6 = `[::1]:${port}`;
+  let currentUid: number | null = null;
+  let listeners = 0;
+  let onLoopback = false;
+  let sawOther = false;
+  let sawUnknown = false;
+
+  for (const rawLine of stdout.split(/\r?\n/)) {
+    const line = rawLine.trim();
+    if (!line) continue;
+    const tag = line[0];
+    const value = line.slice(1);
+    if (tag === 'p') {
+      currentUid = null;
+    } else if (tag === 'u') {
+      currentUid = /^\d+$/.test(value) ? Number.parseInt(value, 10) : null;
+    } else if (tag === 'n') {
+      listeners++;
+      if (currentUid === null) {
+        sawUnknown = true;
+      } else if (currentUid !== me) {
+        sawOther = true;
+      } else if (value === loopbackV4 || value === loopbackV6) {
+        onLoopback = true;
+      }
+    }
+  }
+
+  if (sawOther) return 'other';
+  if (sawUnknown || listeners === 0 || !onLoopback) return 'unknown';
+  return 'self';
+}
+
+/**
+ * POSIX 判定。me = 当前用户 uid。
+ * 单独导出并收齐平台相关依赖,是为了能在任何平台上用注入的命令/文件结果测试完整路径。
+ * - 阶段 1(Linux 优先,opts.readProcNet):直读 `/proc/net/tcp` 与 `/proc/net/tcp6`,零子进程、
+ *   无需 root 即可看见机器上全部用户的 IPv4/IPv6 监听套接字与内核 uid;
+ * - 阶段 2(Linux `/proc/net` 不可用时回落,opts.useSs):`ss -tlnpH` 按行检验,任一监听行缺 pid=
+ *   直接 unknown,不回落 lsof 以免掩盖他用户套接字;
+ * - 阶段 3(macOS 主路径,或 Linux `/proc/net` 与 `ss` 均不可用):`lsof -nP -iTCP:<port> -sTCP:LISTEN -Fpun`
+ *   一次性拿 uid 与监听地址,要求精确回环绑定且全部监听者属当前用户。
+ * - 全路径多监听者保守优先级与 Windows 对齐:other > unknown > self。
  */
 export async function probePosix(
   port: number,
   me: number | undefined,
   run: CommandRunner,
-  opts: { useSs: boolean; readUid: UidReader },
+  opts: { useSs: boolean; readUid: UidReader; readProcNet?: ProcNetReader },
 ): Promise<ListenerOwner> {
   if (me === undefined) return 'unknown';
-  let pids: number[] = [];
-  let resolvedBySs = false;
+  if (opts.readProcNet) {
+    const snap = opts.readProcNet();
+    if (snap.available) {
+      if (snap.partialError) return 'unknown';
+      const v4 = parseProcNetTcpListeners(snap.tcp, port);
+      const v6 = parseProcNetTcpListeners(snap.tcp6, port);
+      const allUids = [...v4.uids, ...v6.uids];
+      if (allUids.some((uid) => uid !== me)) return 'other';
+      if (v4.hasInvalid || v6.hasInvalid || allUids.length === 0) return 'unknown';
+      return 'self';
+    }
+  }
   if (opts.useSs) {
     const ss = await run('ss', ['-tlnpH', `sport = :${port}`], PROBE_TIMEOUT_MS);
     if (ss.ok) {
-      resolvedBySs = true;
       const parsed = parseSsListeners(ss.stdout);
-      if (parsed.hasUnattributed) return 'unknown';
-      pids = parsed.pids;
+      if (parsed.hasUnattributed || parsed.pids.length === 0) return 'unknown';
+      let sawUnknown = false;
+      for (const pid of parsed.pids) {
+        const uid = await opts.readUid(pid, run);
+        if (uid === null) sawUnknown = true;
+        else if (uid !== me) return 'other';
+      }
+      return sawUnknown ? 'unknown' : 'self';
     }
   }
-  if (!resolvedBySs) {
-    // lsof 无匹配时退出码为 1;不可用或看不到监听者都落到 unknown
-    const lsof = await run('lsof', ['-t', '-nP', `-iTCP:${port}`, '-sTCP:LISTEN'], PROBE_TIMEOUT_MS);
-    if (!lsof.ok) return 'unknown';
-    pids = parsePidList(lsof.stdout);
-  }
-  if (pids.length === 0) return 'unknown';
-  let sawUnknown = false;
-  for (const pid of pids) {
-    const uid = await opts.readUid(pid, run);
-    if (uid === null) {
-      sawUnknown = true;
-    } else if (uid !== me) {
-      return 'other';
-    }
-  }
-  return sawUnknown ? 'unknown' : 'self';
+  // macOS 主路径(或 Linux /proc/net 与 ss 均不可用):一次 lsof -Fpun 同时取 uid 与监听地址
+  const lsof = await run('lsof', ['-nP', `-iTCP:${port}`, '-sTCP:LISTEN', '-Fpun'], PROBE_TIMEOUT_MS);
+  if (!lsof.ok) return 'unknown';
+  return parseLsofListeners(lsof.stdout, port, me);
 }
 
 // ─── 入口 ───────────────────────────────────────────────────────────────────
@@ -235,7 +361,11 @@ export async function probeListenerOwner(port: number, run: CommandRunner = exec
       return r.ok ? parseWindowsVerdict(r.stdout) : 'unknown';
     }
     const me = typeof process.getuid === 'function' ? process.getuid() : undefined;
-    return await probePosix(port, me, run, { useSs: process.platform === 'linux', readUid: readUidDefault });
+    return await probePosix(port, me, run, {
+      useSs: process.platform === 'linux',
+      readUid: readUidDefault,
+      readProcNet: process.platform === 'linux' ? readProcNetDefault : undefined,
+    });
   } catch {
     return 'unknown';
   }

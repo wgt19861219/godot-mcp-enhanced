@@ -11,10 +11,13 @@ import {
   parsePidList,
   parseSsPids,
   parseSsListeners,
+  parseProcNetTcpListeners,
+  parseLsofListeners,
   parseProcStatusUid,
   parsePsUid,
   type CommandOutcome,
   type CommandRunner,
+  type ProcNetReader,
   type UidReader,
 } from '../../src/core/port-listener-owner.js';
 
@@ -56,6 +59,40 @@ describe('port-listener-owner: 纯解析函数', () => {
       'LISTEN 0 128 [::]:9090 [::]:* users:(("godot",pid=4242,fd=3))\n',
     )).toEqual({ pids: [4242], hasUnattributed: true });
     expect(parseSsListeners('')).toEqual({ pids: [], hasUnattributed: false });
+  });
+
+  it('parseProcNetTcpListeners:解析 IPv4/IPv6 的 0A 监听行 uid,忽略非监听态与非目标端口', () => {
+    // 9090 = 0x2382; 8080 = 0x1F90; 0A = TCP_LISTEN; 01 = ESTABLISHED
+    const tcp = [
+      '  sl  local_address rem_address   st tx_queue rx_queue tr tm->when retrnsmt   uid  timeout inode',
+      '   0: 0100007F:2382 00000000:0000 0A 00000000:00000000 00:00000000 00000000  1000        0 12345',
+      '   1: 0100007F:2382 0100007F:C350 01 00000000:00000000 00:00000000 00000000     0        0 12346',
+      '   2: 00000000:1F90 00000000:0000 0A 00000000:00000000 00:00000000 00000000     0        0 12347',
+    ].join('\n');
+    expect(parseProcNetTcpListeners(tcp, 9090)).toEqual({ uids: [1000], hasInvalid: false });
+
+    const tcp6 = [
+      '  sl  local_address                         remote_address                        st tx_queue rx_queue tr tm->when retrnsmt   uid  timeout inode',
+      '   0: 00000000000000000000000001000000:2382 00000000000000000000000000000000:0000 0A 00000000:00000000 00:00000000 00000000     0        0 99999',
+    ].join('\n');
+    expect(parseProcNetTcpListeners(tcp6, 9090)).toEqual({ uids: [0], hasInvalid: false });
+
+    // uid 列损坏 → hasInvalid=true(fail-closed)
+    const malformed = '   0: 0100007F:2382 00000000:0000 0A 00000000:00000000 00:00000000 00000000  baduid    0 12345\n';
+    expect(parseProcNetTcpListeners(malformed, 9090)).toEqual({ uids: [], hasInvalid: true });
+  });
+
+  it('parseLsofListeners:要求精确回环地址(127.0.0.1 或 [::1])且全部属当前用户,防通配双绑绕过', () => {
+    expect(parseLsofListeners('p4242\nu1000\nn127.0.0.1:9090\n', 9090, 1000)).toBe('self');
+    expect(parseLsofListeners('p4242\nu1000\nn[::1]:9090\n', 9090, 1000)).toBe('self');
+    // 只看到通配 *:9090(非精确回环,无法排除他用户抢绑 127.0.0.1:9090)→ 保守 unknown
+    expect(parseLsofListeners('p4242\nu1000\nn*:9090\n', 9090, 1000)).toBe('unknown');
+    expect(parseLsofListeners('p4242\nu1000\nn0.0.0.0:9090\n', 9090, 1000)).toBe('unknown');
+    // 同端口存在他用户监听 → other(优先级高于 unknown 与 self)
+    expect(parseLsofListeners('p4242\nu1000\nn127.0.0.1:9090\np9999\nu0\nn*:9090\n', 9090, 1000)).toBe('other');
+    // 缺 uid 行(p 后直接 n)→ unknown
+    expect(parseLsofListeners('p4242\nn127.0.0.1:9090\n', 9090, 1000)).toBe('unknown');
+    expect(parseLsofListeners('', 9090, 1000)).toBe('unknown');
   });
 
   it('buildWindowsProbeArgs:端口以整数进入脚本;同时查 TCP 与 TCPv6、保留 PID=0 判 unknown,不依赖本地化状态列', () => {
@@ -118,47 +155,91 @@ describe('probeListenerOwner(Windows 分支,注入命令执行)', () => {
   });
 });
 
-describe('probePosix(注入命令执行与 uid 读取)', () => {
-  it('macOS(lsof):监听 pid 属于本人 → self;属于别的 uid(如 root)→ other', async () => {
-    stubPlatform('darwin', () => 1000);
-    const seen: string[] = [];
-    const run: CommandRunner = async (file, args) => {
-      seen.push(`${file} ${args.join(' ')}`);
-      return file === 'lsof' ? ok('4242\n') : fail();
-    };
-    const readUid = vi.fn<UidReader>(async () => 1000);
-    expect(await probePosix(9090, 1000, run, { useSs: false, readUid })).toBe('self');
-    expect(seen).toEqual(['lsof -t -nP -iTCP:9090 -sTCP:LISTEN']);
+describe('probePosix(注入 /proc/net 与命令执行)', () => {
+  const LSOF_SELF_LOOPBACK = 'p4242\nu1000\nn127.0.0.1:9090\n';
+  const LSOF_OTHER_LOOPBACK = 'p4242\nu0\nn127.0.0.1:9090\n';
+  const LSOF_WILDCARD_ONLY = 'p4242\nu1000\nn*:9090\n';
+  const PROC_TCP_SELF = '   0: 0100007F:2382 00000000:0000 0A 00000000:00000000 00:00000000 00000000  1000        0 12345\n';
+  const PROC_TCP6_OTHER = '   0: 00000000000000000000000001000000:2382 00000000000000000000000000000000:0000 0A 00000000:00000000 00:00000000 00000000     0        0 99999\n';
 
-    readUid.mockResolvedValueOnce(0);
-    expect(await probePosix(9090, 1000, run, { useSs: false, readUid })).toBe('other');
+  it('Linux(/proc/net/tcp{,6} 优先):零子进程直读双栈 uid,双栈混有他用户立即判 other,tcp6 半残判 unknown', async () => {
+    stubPlatform('linux', () => 1000);
+    const run = vi.fn<CommandRunner>(async () => fail());
+    const readUid = vi.fn<UidReader>(async () => 1000);
+
+    // 仅本用户在 IPv4 监听 → self,且零子进程调用
+    expect(await probePosix(9090, 1000, run, {
+      useSs: true,
+      readUid,
+      readProcNet: () => ({ available: true, tcp: PROC_TCP_SELF, tcp6: '' }),
+    })).toBe('self');
+    expect(run).not.toHaveBeenCalled();
+
+    // 本用户占 IPv4 + 他用户占 IPv6 → other(优先级高于 self/unknown)
+    expect(await probePosix(9090, 1000, run, {
+      useSs: true,
+      readUid,
+      readProcNet: () => ({ available: true, tcp: PROC_TCP_SELF, tcp6: PROC_TCP6_OTHER }),
+    })).toBe('other');
+
+    // tcp6 存在但读取失败(partialError)→ 保守 unknown,不盲信 IPv4 一半
+    expect(await probePosix(9090, 1000, run, {
+      useSs: true,
+      readUid,
+      readProcNet: () => ({ available: true, partialError: true, tcp: PROC_TCP_SELF, tcp6: '' }),
+    })).toBe('unknown');
+
+    // 无人监听 → unknown
+    expect(await probePosix(9090, 1000, run, {
+      useSs: true,
+      readUid,
+      readProcNet: () => ({ available: true, tcp: '', tcp6: '' }),
+    })).toBe('unknown');
+    expect(run).not.toHaveBeenCalled();
   });
 
-  it('macOS:lsof 不可用,或看得到监听却查不出 pid → unknown,且不去猜', async () => {
+  it('macOS(lsof -Fpun):精确回环且属本人 → self;属他用户 → other;仅通配绑定 → unknown', async () => {
+    stubPlatform('darwin', () => 1000);
+    const seen: string[] = [];
+    const runSelf: CommandRunner = async (file, args) => {
+      seen.push(`${file} ${args.join(' ')}`);
+      return file === 'lsof' ? ok(LSOF_SELF_LOOPBACK) : fail();
+    };
+    const readUid = vi.fn<UidReader>(async () => 1000);
+    expect(await probePosix(9090, 1000, runSelf, { useSs: false, readUid })).toBe('self');
+    expect(seen).toEqual(['lsof -nP -iTCP:9090 -sTCP:LISTEN -Fpun']);
+    expect(readUid).not.toHaveBeenCalled(); // -Fpun 直接携带 uid,无需二次 ps
+
+    expect(await probePosix(9090, 1000, async () => ok(LSOF_OTHER_LOOPBACK), { useSs: false, readUid })).toBe('other');
+    expect(await probePosix(9090, 1000, async () => ok(LSOF_WILDCARD_ONLY), { useSs: false, readUid })).toBe('unknown');
+  });
+
+  it('macOS:lsof 不可用或空输出 → unknown', async () => {
     stubPlatform('darwin', () => 1000);
     const readUid = vi.fn<UidReader>(async () => 1000);
-    expect(await probePosix(9090, 1000, async () => fail(), { useSs: false, readUid })).toBe('unknown');  // 非 root 看不到别人的监听
+    expect(await probePosix(9090, 1000, async () => fail(), { useSs: false, readUid })).toBe('unknown');
     expect(await probePosix(9090, 1000, async () => ok(''), { useSs: false, readUid })).toBe('unknown');
     expect(readUid).not.toHaveBeenCalled();
   });
 
-  it('Linux:先用 ss;仅当 ss 命令本身失败才回落 lsof;ss 存在无 pid 监听行时直接 unknown(不绕过)', async () => {
+  it('Linux(/proc/net 不可用时):回落 ss;仅 ss 失败才回落 lsof;ss 存在无 pid 监听行时直接 unknown(不绕过)', async () => {
     stubPlatform('linux', () => 1000);
+    const unavailableProc: ProcNetReader = () => ({ available: false, tcp: '', tcp6: '' });
     const order: string[] = [];
     const viaSs: CommandRunner = async (file) => {
       order.push(file);
       return file === 'ss' ? ok('LISTEN 0 128 [::]:9090 [::]:* users:(("godot",pid=4242,fd=3))\n') : fail();
     };
-    expect(await probePosix(9090, 1000, viaSs, { useSs: true, readUid: async () => 1000 })).toBe('self');
+    expect(await probePosix(9090, 1000, viaSs, { useSs: true, readUid: async () => 1000, readProcNet: unavailableProc })).toBe('self');
     expect(order).toEqual(['ss']);
 
-    // ss 不可用/执行失败 → 回落 lsof
+    // ss 不可用/执行失败 → 回落 lsof -Fpun
     order.length = 0;
     const ssMissing: CommandRunner = async (file) => {
       order.push(file);
-      return file === 'ss' ? fail() : ok('4242\n');
+      return file === 'ss' ? fail() : ok(LSOF_SELF_LOOPBACK);
     };
-    expect(await probePosix(9090, 1000, ssMissing, { useSs: true, readUid: async () => 1000 })).toBe('self');
+    expect(await probePosix(9090, 1000, ssMissing, { useSs: true, readUid: async () => 1000, readProcNet: unavailableProc })).toBe('self');
     expect(order).toEqual(['ss', 'lsof']);
 
     // ss 成功但输出含无 pid= 的他用户监听行(单行或与本用户混行)→ 直接 unknown,绝不放行也不回落 lsof
@@ -167,34 +248,38 @@ describe('probePosix(注入命令执行与 uid 读取)', () => {
       order.push(file);
       return file === 'ss'
         ? ok('LISTEN 0 128 127.0.0.1:9090 0.0.0.0:*\nLISTEN 0 128 [::]:9090 [::]:* users:(("godot",pid=4242,fd=3))\n')
-        : ok('4242\n');
+        : ok(LSOF_SELF_LOOPBACK);
     };
-    expect(await probePosix(9090, 1000, ssMixed, { useSs: true, readUid: async () => 1000 })).toBe('unknown');
+    expect(await probePosix(9090, 1000, ssMixed, { useSs: true, readUid: async () => 1000, readProcNet: unavailableProc })).toBe('unknown');
     expect(order).toEqual(['ss']);
 
     order.length = 0;
     const ssOnlyOther: CommandRunner = async (file) => {
       order.push(file);
-      return file === 'ss' ? ok('LISTEN 0 128 0.0.0.0:9090 0.0.0.0:*\n') : ok('4242\n');
+      return file === 'ss' ? ok('LISTEN 0 128 0.0.0.0:9090 0.0.0.0:*\n') : ok(LSOF_SELF_LOOPBACK);
     };
-    expect(await probePosix(9090, 1000, ssOnlyOther, { useSs: true, readUid: async () => 1000 })).toBe('unknown');
+    expect(await probePosix(9090, 1000, ssOnlyOther, { useSs: true, readUid: async () => 1000, readProcNet: unavailableProc })).toBe('unknown');
     expect(order).toEqual(['ss']);
   });
 
-  it('POSIX 多监听者优先级与 Windows 对齐:other > unknown > self', async () => {
+  it('POSIX 多监听者优先级与 Windows 对齐(ss 路径):other > unknown > self', async () => {
     stubPlatform('linux', () => 1000);
+    const ssTwoPids: CommandRunner = async () => ok(
+      'LISTEN 0 128 127.0.0.1:9090 0.0.0.0:* users:(("a",pid=101,fd=3))\n' +
+      'LISTEN 0 128 [::1]:9090 [::]:* users:(("b",pid=202,fd=4))\n',
+    );
     // 第 1 个 pid 查不到 uid(null),第 2 个 pid 属于他用户(0)→ 应返回 other 而非被 null 短路成 unknown
     const readUid: UidReader = async (pid) => (pid === 101 ? null : 0);
-    expect(await probePosix(9090, 1000, async () => ok('101\n202\n'), { useSs: false, readUid })).toBe('other');
+    expect(await probePosix(9090, 1000, ssTwoPids, { useSs: true, readUid })).toBe('other');
     // 一个 null 一个 self → unknown
     const readUid2: UidReader = async (pid) => (pid === 101 ? null : 1000);
-    expect(await probePosix(9090, 1000, async () => ok('101\n202\n'), { useSs: false, readUid: readUid2 })).toBe('unknown');
+    expect(await probePosix(9090, 1000, ssTwoPids, { useSs: true, readUid: readUid2 })).toBe('unknown');
   });
 
   it('取不到当前 uid,或进程在查询间隙退出 → unknown', async () => {
     stubPlatform('linux', () => 1000);
-    expect(await probePosix(9090, undefined, async () => ok('4242\n'), { useSs: false, readUid: async () => 1000 })).toBe('unknown');
-    expect(await probePosix(9090, 1000, async () => ok('4242\n'), { useSs: false, readUid: async () => null })).toBe('unknown');
+    expect(await probePosix(9090, undefined, async () => ok(LSOF_SELF_LOOPBACK), { useSs: false, readUid: async () => 1000 })).toBe('unknown');
+    expect(await probePosix(9090, 1000, async () => ok('LISTEN 0 128 127.0.0.1:9090 0.0.0.0:* users:(("a",pid=4242,fd=3))\n'), { useSs: true, readUid: async () => null })).toBe('unknown');
   });
 });
 

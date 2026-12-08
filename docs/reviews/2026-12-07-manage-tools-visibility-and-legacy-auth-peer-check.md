@@ -182,12 +182,13 @@
 | # | 级别 | 首轮漏检项 | 修复与证据 |
 |---|---|---|---|
 | 1 | 重要 | **Windows `netstat -ano -p TCP` 只查 IPv4（0 行 IPv6）**：本机 Windows 11 实测纯 IPv6 (`::1`) 监听返回 `unknown`，导致双栈劫持可绕过且纯 IPv6 合法端被误拒；另 `^[1-9][0-9]*$` 静默过滤 PID=0 监听行 | `D:\GitHub\godot-mcp-series\godot-mcp-enhanced\src\core\port-listener-owner.ts` 改为合并 `@(netstat -ano -p TCP)+@(netstat -ano -p TCPv6)` 并保留 PID=0 归为 `unknown`；`test/core/port-listener-owner.test.ts` 新增纯 `::1` 真实环境测试，实跑通过 |
-| 2 | 重要 | **Linux 非 root `ss` 混行绕过**：`parseSsPids` 只提取 `pid=` 而忽略不含 `pid=` 的他用户 LISTEN 行，且无 `pid=` 时回落 `lsof` 可能掩盖他人套接字；POSIX 遇首个 `uid === null` 提前短路成 `unknown` | 新增 `parseSsListeners` 按非空行校验，任意监听行缺 `pid=` 直接返回 `unknown` 且不回落 `lsof`（仅 `!ss.ok` 时回落）；多监听者按 `other > unknown > self` 与 Windows 对齐，单测补齐 |
+| 2 | 重要 | **Linux 非 root `ss` 混行绕过 & macOS `lsof -t` 通配双绑盲区**：`parseSsPids` 只提取 `pid=` 而忽略不含 `pid=` 的他用户 LISTEN 行，无 `pid=` 时回落 `lsof` 可能掩盖他人套接字；macOS `lsof -t` 丢弃绑定地址无法分辨 `*:port` 与精确 `127.0.0.1:port` | Linux 升级为优先零子进程直读 `/proc/net/tcp` 与 `/proc/net/tcp6`（非 root 覆盖双栈与全用户 uid，`tcp6` 半残 fail-closed），不可用时回落 `ss` 按行严检（`parseSsListeners`）；macOS 改用 `lsof -nP -iTCP:<port> -sTCP:LISTEN -Fpun` 校验全部监听者属当前用户且至少一条精确绑定 `127.0.0.1:<port>`/`[::1]:<port>`；全平台多监听者按 `other > unknown > self` 对齐 |
 | 3 | 中 | **`EditorConnection.performAuth()` 2~8s 异步阻塞期缺少代际校验**：挂起期间 `disconnect()` 或新一轮 `connect()` 发生后，旧探测唤醒会脏写 `_useLegacyAuth`、向新 `ws` 发明文或累加新连接 `authFailureCount`；TTL 分支早于判空守卫 | `D:\GitHub\godot-mcp-series\godot-mcp-enhanced\src\core\EditorConnection.ts` 为 `performAuth`/`challengeResponseAuth`/`legacyPlaintextAuth` 传入 `gen`/`ws`、前置判空、每次 `await` 后及 `connect()` 成功/异常分支复核代际；`test/editor-connection.test.js` 补两条竞态回归用例通过 |
 | 4 | 文档 | `docs/THREAT_MODEL.md` §2.6/§2.7 仍停留在旧明文描述；`README.md` 与 `docs/使用指南.md` 环境变量表缺 `GODOT_MCP_EDITOR_REQUIRE_CR_AUTH`；本审查文档前文含临时 worktree 失效路径与行号漂移（注：前文作为历史快照保留，现行主仓路径请以 `D:\GitHub\godot-mcp-series\godot-mcp-enhanced\` 为准） | 已同步更新 `docs/THREAT_MODEL.md`、`README.md`、`docs/使用指南.md`、`CHANGELOG.md` 并在 `port-listener-owner.ts` 头注释补明 macOS 非 root `lsof -t` 边界 |
 | 5 | 附带修复 | `EditorConnection.ts:213` 拼接 WebSocket URL 时对 `host === '::1'` 未包方括号（白名单允许 `::1`，但裸拼 `ws://::1:port` 会抛 `Invalid URL`） | `EditorConnection.ts` 改为 `host.includes(':') ? \`[\${host}]\` : host`（保持 `ws://` 单点）；在 `test/editor-connection.test.js` 与 `test/e2e-legacy-peer-owner-real.test.ts` 补齐 `host="::1"` 单测与 Windows 真机明文降级端到端用例 |
 
 ### 二次修复验证证据（2026-12-08）
 
-- `npm run build`、`npm run lint`（`--max-warnings 533`，0 error）、`npm run diff-matrix`（no drift）、`check-token-budget` 全绿；
-- `GODOT_MCP_E2E_PEER_OWNER=1` 定向回归 10 文件 270 用例全绿（含本机 Windows 11 真机 IPv4 + 纯 IPv6 `::1` 端口探测与 `EditorConnection` 纯 `::1` 明文降级端到端验证、EditorConnection 两项代际竞态用例、Linux `ss` 混行与 POSIX 多监听优先级用例、`defects-fixed` 回归网）。
+- `/verify`：`typecheck PASS`、`lint PASS`（`--max-warnings 533`，0 error）、`build PASS`；`npm run diff-matrix`（no drift）、`check-token-budget`（0 error）全绿；
+- `GODOT_MCP_E2E_PEER_OWNER=1` 定向与真机回归（含本机 Windows 11 真机 IPv4 + 纯 IPv6 `::1` 端口探测与 `EditorConnection` 纯 `::1` 明文降级端到端验证、Linux `/proc/net/tcp{,6}` 与 `ss` 混行、macOS `lsof -Fpun` 精确回环绑定、EditorConnection 两项代际竞态用例、`defects-fixed` 回归网）：全绿；
+- 完整全量测试（`GODOT_PATH=D:/godot/Godot_v4.7.2-stable_win64_console.exe`，CI 并发口径 `npm test -- --maxWorkers=2`，耗时 415.81s）：**562 文件 543 passed / 19 skipped / 0 failed，8514 用例 8406 passed / 108 skipped / 0 failed（exit=0）**。
