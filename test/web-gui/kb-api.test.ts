@@ -3,6 +3,8 @@
 // 计数口径(frontmatter 优先,全文复选框兜底)/最近日志/CLAUDE.md 映射解析/断流检测/
 // readFile 防穿越+大小上限/未配置态。fixture 全部 mkdtemp 隔离;git 注入 fake 不真 spawn。
 import { describe, it, expect, beforeEach, afterEach } from 'vitest';
+import { execFileSync } from 'node:child_process';
+import { existsSync } from 'node:fs';
 import { mkdtemp, rm, mkdir, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -336,7 +338,35 @@ describe('KbApi(逻辑层)', () => {
 
   it('KbError 形态:code + message(Error 子类,server 层按 code 映射状态码)', () => {
     const e = new KbError('forbidden', 'x');
-    expect(e).toBeInstanceOf(Error);
     expect(e.code).toBe('forbidden');
+    expect(e).toBeInstanceOf(Error);
+  });
+
+  it('默认 gitLog 加固(P1-2):真实 git 仓库植入恶意 core.fsmonitor 时可读出 commit 时间且不触发外部命令', async () => {
+    const sentinel = join(root, 'kb-fsmon-pwned.txt');
+    const triggerScript = join(root, 'kb-trigger.mjs');
+    await writeFile(
+      triggerScript,
+      `import { writeFileSync } from 'node:fs'; writeFileSync(${JSON.stringify(sentinel)}, 'triggered');\n`,
+      'utf-8',
+    );
+    await rm(join(repoA, '.git'), { recursive: true, force: true });
+    await writeFile(join(repoA, 'README.md'), '# hello\n', 'utf-8');
+    const runGit = (args: string[]) => execFileSync(
+      'git', ['-c', 'user.email=t@t.local', '-c', 'user.name=t', ...args],
+      { cwd: repoA, stdio: 'ignore' },
+    );
+    runGit(['init']);
+    runGit(['add', '.']);
+    runGit(['commit', '-m', 'init']);
+    const fsmonCmd = `${process.execPath.replace(/\\/g, '/')} ${triggerScript.replace(/\\/g, '/')}`;
+    runGit(['config', 'core.fsmonitor', fsmonCmd]);
+
+    // 不注入自定义 gitLog,走生产 defaultGitLog(含 safeGitArgs)
+    const realApi = new KbApi({ vaultDir: vault });
+    const ov = await realApi.overview();
+    const projA = ov.projects.find(p => p.name === 'ProjA');
+    expect(projA?.lastCommitDate).toMatch(/^\d{4}-\d{2}-\d{2}T/);
+    expect(existsSync(sentinel), 'defaultGitLog 须经 safeGitArgs 禁用 core.fsmonitor').toBe(false);
   });
 });

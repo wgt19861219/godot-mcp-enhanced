@@ -20,6 +20,7 @@
 import { execFile } from 'node:child_process';
 import { open, readFile, readdir, stat } from 'node:fs/promises';
 import { basename, isAbsolute, join } from 'node:path';
+import { safeGitArgs } from '../core/git-safe.js';
 import { resolveWithinRoot } from '../core/path-utils.js';
 
 /** 只读文件上限,对齐 files-api TEXT_MAX(512KB)。 */
@@ -260,10 +261,10 @@ async function readRepoMap(vault: string): Promise<Map<string, string>> {
   return map;
 }
 
-/** 默认 git 实现:git log -1 --format=%cI(2s 超时;cwd=repoPath)。 */
+/** 默认 git 实现:git log -1 --format=%cI(2s 超时;cwd=repoPath;附加安全 -c 覆盖防不可信 .git/config 执行外部程序)。 */
 function defaultGitLog(repoPath: string): Promise<string | null> {
   return new Promise((resolveP) => {
-    execFile('git', ['log', '-1', '--format=%cI'], { cwd: repoPath, timeout: 2000, windowsHide: true }, (err, stdout) => {
+    execFile('git', safeGitArgs(['log', '-1', '--format=%cI']), { cwd: repoPath, timeout: 2000, windowsHide: true }, (err, stdout) => {
       resolveP(err || !stdout.trim() ? null : stdout.trim());
     });
   });

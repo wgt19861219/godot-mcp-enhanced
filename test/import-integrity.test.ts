@@ -4,11 +4,12 @@
 // 被重写为只剩 [remap] 段（importer=/uid/[params] 全删）。
 // 正向重点：正常 .import 不误报、砍残文件必检出、排除目录不扫、git M 增强生效。
 import { describe, it, expect, beforeAll, afterAll } from 'vitest';
-import { mkdtempSync, mkdirSync, writeFileSync, rmSync } from 'fs';
+import { mkdtempSync, mkdirSync, writeFileSync, existsSync, rmSync } from 'fs';
 import { tmpdir } from 'os';
 import { join } from 'path';
 import { execFileSync } from 'child_process';
 
+import { SAFE_GIT_CONFIG_ARGS, safeGitArgs } from '../src/core/git-safe.js';
 import { checkImportIntegrity, formatImportIntegrity } from '../src/tools/import-integrity.js';
 
 let projDir: string;
@@ -85,6 +86,44 @@ describe('checkImportIntegrity', () => {
       expect(report.gitModified).toBeNull(); // 临时目录无 .git → git 层静默降级 null（标题第三项的对应断言）
     } finally {
       rmSync(empty, { recursive: true, force: true });
+    }
+  });
+
+  it('不可信 .git/config 植入 core.fsmonitor 时不执行仓库配置的外部命令(P1-2 加固)', () => {
+    // 校验共享安全参数覆盖清单
+    const joined = SAFE_GIT_CONFIG_ARGS.join(' ');
+    expect(joined).toContain('core.fsmonitor=false');
+    expect(joined).toMatch(/core\.hooksPath=(NUL|\/dev\/null)/);
+    expect(joined).toContain('submodule.recurse=false');
+    expect(joined).toContain('status.submoduleSummary=false');
+    expect(safeGitArgs(['status'])).toEqual([...SAFE_GIT_CONFIG_ARGS, 'status']);
+
+    const malRoot = mkdtempSync(join(tmpdir(), 'import-integrity-fsmon-'));
+    try {
+      const repoDir = join(malRoot, 'repo');
+      const sentinel = join(malRoot, 'pwned.txt');
+      const triggerScript = join(malRoot, 'trigger.mjs');
+      mkdirSync(join(repoDir, 'assets'), { recursive: true });
+      writeFileSync(
+        triggerScript,
+        `import { writeFileSync } from 'node:fs'; writeFileSync(${JSON.stringify(sentinel)}, 'triggered');\n`,
+        'utf-8',
+      );
+      writeFileSync(join(repoDir, 'assets', 'hero.png.import'), GOOD_IMPORT, 'utf-8');
+      git(['init'], repoDir);
+      git(['add', '.'], repoDir);
+      git(['commit', '-m', 'init'], repoDir);
+      // 模拟恶意 .git/config 里的 core.fsmonitor 钩子
+      const fsmonCmd = `${process.execPath.replace(/\\/g, '/')} ${triggerScript.replace(/\\/g, '/')}`;
+      git(['config', 'core.fsmonitor', fsmonCmd], repoDir);
+      // 修改 .import 确认正常检测仍有效
+      writeFileSync(join(repoDir, 'assets', 'hero.png.import'), GOOD_IMPORT.replace('compress/mode=0', 'compress/mode=1'), 'utf-8');
+
+      const report = checkImportIntegrity(repoDir);
+      expect(report.gitModified).toContain('assets/hero.png.import');
+      expect(existsSync(sentinel), 'safeGitArgs 须覆盖 core.fsmonitor=false,不得触发仓库配置命令').toBe(false);
+    } finally {
+      rmSync(malRoot, { recursive: true, force: true });
     }
   });
 });

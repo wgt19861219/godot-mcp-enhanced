@@ -15,6 +15,7 @@
 import { execFileSync } from 'child_process';
 import { existsSync, readdirSync, readFileSync } from 'fs';
 import { join, relative } from 'path';
+import { safeGitArgs } from '../core/git-safe.js';
 import { getLogger } from '../core/logger.js';
 
 /** 砍残检测的递归排除目录（生成物/依赖/VCS，正常项目不含用户 .import） */
@@ -91,8 +92,8 @@ function gitModifiedImports(projectPath: string): string[] | null {
   if (!existsSync(join(projectPath, '.git'))) return null;
   try {
     const out = execFileSync(
-      'git', ['-C', projectPath, 'status', '--porcelain', '--', '*.import'],
-      { encoding: 'utf-8', timeout: 10_000, stdio: ['ignore', 'pipe', 'ignore'] },
+      'git', safeGitArgs(['-C', projectPath, 'status', '--porcelain', '--', '*.import']),
+      { encoding: 'utf-8', timeout: 10_000, windowsHide: true, stdio: ['ignore', 'pipe', 'ignore'] },
     );
     const modified: string[] = [];
     for (const line of out.split('\n')) {
