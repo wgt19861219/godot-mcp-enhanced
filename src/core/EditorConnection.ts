@@ -210,7 +210,8 @@ export class EditorConnection {
       this.ws = null;
     }
     return new Promise((resolve, reject) => {
-      const url = `ws://${this.host}:${this.options.port}`;
+      const hostForUrl = this.host.includes(':') ? `[${this.host}]` : this.host;
+      const url = `ws://${hostForUrl}:${this.options.port}`;
       this.connectAttempt = true;
       let settled = false; // I-05: Guard against double reject/resolve
       const timer = setTimeout(() => {
@@ -249,10 +250,25 @@ export class EditorConnection {
             this.authLockoutUntil = 0;
           }
           try {
-            await this.performAuth();
+            await this.performAuth(gen, ws);
+            // 若在 performAuth 异步等待期间(含 2~8s 对端归属核验)已被 disconnect/新 connect 取代,
+            // 绝不覆写新连接的状态字段或错误 resolve 旧 Promise。
+            if (gen !== this.connectGeneration || this.ws !== ws) {
+              ws.removeAllListeners();
+              ws.terminate();
+              if (!settled) { settled = true; reject(new Error('Connection superseded by disconnect/reconnect')); }
+              return;
+            }
             this.authFailureCount = 0; // Reset on success
-          this.authFailed = false;
+            this.authFailed = false;
           } catch (authErr) {
+            // 代际已过期:只清理旧 ws 并拒绝本轮 Promise,不累加新连接的 authFailureCount 或关闭当前连接
+            if (gen !== this.connectGeneration) {
+              ws.removeAllListeners();
+              ws.terminate();
+              if (!settled) { settled = true; reject(authErr); }
+              return;
+            }
             this.authFailureCount++;
             if (this.authFailureCount >= MAX_AUTH_FAILURES) {
               this.authLockoutUntil = Date.now() + AUTH_LOCKOUT_MS;
@@ -524,17 +540,27 @@ export class EditorConnection {
    *    降级记忆不写入,secret 不上线。残余面收窄为"同一用户下的其他进程"。
    *  - 探测超时(哑占位者不回应)→ **不降级**直接 fail(secret 不上线)。
    *  - GODOT_MCP_EDITOR_REQUIRE_CR_AUTH=true → 非成功 challenge 路径一律 fail。 */
-  private async performAuth(): Promise<void> {
-    // 批4-T2: 降级记忆 TTL 内直接明文;过期则往下重试 CR(成功复位,失败按降级矩阵处置)
-    if (this._useLegacyAuth && Date.now() - this._legacyAuthSince < LEGACY_AUTH_RETRY_TTL_MS) {
-      await this.assertLegacyPeerTrusted();
-      return this.legacyPlaintextAuth();
+  private async performAuth(gen: number, ws: WebSocket): Promise<void> {
+    const isSuperseded = (): boolean => gen !== this.connectGeneration || this.ws !== ws;
+    if (isSuperseded()) {
+      throw new ConnectionError('Connection superseded before authentication');
     }
     if (!this.ws || !this.editorSecret) {
       throw new ConnectionError('Cannot authenticate: not connected or no secret');
     }
+    // 批4-T2: 降级记忆 TTL 内直接明文;过期则往下重试 CR(成功复位,失败按降级矩阵处置)
+    if (this._useLegacyAuth && Date.now() - this._legacyAuthSince < LEGACY_AUTH_RETRY_TTL_MS) {
+      await this.assertLegacyPeerTrusted();
+      if (isSuperseded()) {
+        throw new ConnectionError('Connection superseded during peer owner verification');
+      }
+      return this.legacyPlaintextAuth(ws);
+    }
     try {
-      await this.challengeResponseAuth();
+      await this.challengeResponseAuth(gen, ws);
+      if (isSuperseded()) {
+        throw new ConnectionError('Connection superseded during challenge-response authentication');
+      }
       // 批4-T2: CR 重试成功(TTL 过期后插件已升级的场景)→ 复位降级记忆
       if (this._useLegacyAuth) {
         this._useLegacyAuth = false;
@@ -543,14 +569,21 @@ export class EditorConnection {
       }
       return;
     } catch (err) {
+      if (isSuperseded()) {
+        throw err;
+      }
       const e = err as Error & { crFallback?: boolean };
       if (this.requireCrAuth()) {
         throw new ConnectionError(
           `challenge-response auth required (GODOT_MCP_EDITOR_REQUIRE_CR_AUTH=true) but handshake failed: ${e.message}`);
       }
       if (e.crFallback === true) {
-        // 对端归属核验:不通过即抛,降级记忆不写入,secret 不上线
+        // 对端归属核验:不通过即抛,降级记忆不写入,secret 不上线;
+        // 核验耗时期间若连接已被 disconnect/新 connect 取代,同样不写降级记忆、不向新连接发明文。
         await this.assertLegacyPeerTrusted();
+        if (isSuperseded()) {
+          throw new ConnectionError('Connection superseded during peer owner verification');
+        }
         this._useLegacyAuth = true;
         this._legacyAuthSince = Date.now();
         getLogger().warn('editor',
@@ -558,7 +591,7 @@ export class EditorConnection {
           '(editor 插件版本过旧?). secret 将明文经 ws:// 传输(localhost 模型);' +
           '批4-T2: 降级记忆带 TTL(' + (LEGACY_AUTH_RETRY_TTL_MS / 60000) + 'min),过期后自动重试 proof 模式,无需重启. ' +
           '[已知残余面]协议感知的假监听者可伪造响应诱降级收 secret——GODOT_MCP_EDITOR_REQUIRE_CR_AUTH=true 可硬锁.');
-        return this.legacyPlaintextAuth();
+        return this.legacyPlaintextAuth(ws);
       }
       throw new ConnectionError(
         `challenge-response auth failed without a usable peer response (${e.message}) — ` +
@@ -569,7 +602,7 @@ export class EditorConnection {
   /** challenge-response 握手主体(auth_begin → challenge → HMAC proof)。
    *  可降级的失败(error 响应/无 challenge 的 result 响应)抛错挂 crFallback=true;
    *  超时/断连/proof 阶段失败不挂(不可降级)。 */
-  private async challengeResponseAuth(): Promise<void> {
+  private async challengeResponseAuth(gen: number, ws: WebSocket): Promise<void> {
     const secret = this.editorSecret;
     if (!secret) throw new ConnectionError('Cannot authenticate: no secret');
     let beginRes: unknown;
@@ -597,6 +630,9 @@ export class EditorConnection {
     // 兼容性:能走到本分支的对端必是支持 CR 的 GD 端(旧端在 auth_begin 即降级),
     // 其成功路径必回 {authenticated:true}(websocket_server.gd auth_proof 分支)。
     const proofRes = (await this.request('auth_proof', { proof })) as { authenticated?: unknown } | null;
+    if (gen !== this.connectGeneration || this.ws !== ws) {
+      throw new ConnectionError('Connection superseded during challenge-response authentication');
+    }
     if (proofRes?.authenticated !== true) {
       throw new ConnectionError('auth_proof rejected by peer (authenticated is not true)');
     }
@@ -627,10 +663,10 @@ export class EditorConnection {
       PEER_UNVERIFIED);
   }
 
-  /** 旧明文 auth 握手(id=-1,单发 secret)——proof 模式探测失败后的降级路径,原 performAuth 逻辑原样保留。 */
-  private legacyPlaintextAuth(): Promise<void> {
+  /** 旧明文 auth 握手(id=-1,单发 secret)——proof 模式探测失败后的降级路径,绑定本次 ws 实例。 */
+  private legacyPlaintextAuth(ws: WebSocket): Promise<void> {
     return new Promise((resolve, reject) => {
-      if (!this.ws || !this.editorSecret) {
+      if (this.ws !== ws || !this.editorSecret) {
         reject(new ConnectionError('Cannot authenticate: not connected or no secret'));
         return;
       }
@@ -639,9 +675,9 @@ export class EditorConnection {
         if (settled) return;
         settled = true;
         this.pending.delete(AUTH_REQUEST_ID);
-        this.connectAttempt = true; // Prevent close handler from scheduling reconnect
+        if (this.ws === ws) this.connectAttempt = true; // Prevent close handler from scheduling reconnect
         reject(new Error('Auth handshake timeout'));
-        this.ws?.close();
+        ws.close();
       }, this.authTimeoutMs);
 
       // I-01: Use id=-1 for auth (negative IDs never conflict with normal requests)
@@ -650,6 +686,10 @@ export class EditorConnection {
           if (settled) return;
           settled = true;
           clearTimeout(authTimeout);
+          if (this.ws !== ws) {
+            reject(new ConnectionError('Connection superseded during legacy authentication'));
+            return;
+          }
           this.authenticated = true;
           resolve();
         },
@@ -663,7 +703,7 @@ export class EditorConnection {
       });
 
       try {
-        this.ws.send(JSON.stringify({
+        ws.send(JSON.stringify({
           jsonrpc: '2.0',
           id: AUTH_REQUEST_ID,
           method: 'auth',

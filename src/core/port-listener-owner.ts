@@ -9,9 +9,13 @@
 //   other   监听进程属于别的用户 → 拒绝降级
 //   unknown 查不到 / 工具缺失 / 超时 / 输出不认识 → 一律按"不可核验"处理(fail-closed)
 //
-// 局限(如实声明):同一用户下的其他工具(比如别的 MCP bridge 占了 9090)仍会通过核验;这里收窄的
-// 是"其他用户的本机进程"这一面。要彻底关闭明文降级,用 GODOT_MCP_EDITOR_REQUIRE_CR_AUTH /
-// GODOT_MCP_BRIDGE_REQUIRE_CR_AUTH=true。
+// 局限(如实声明):
+// 1) 同一用户下的其他工具(比如别的 MCP bridge 占了 9090)仍会通过核验;这里收窄的是"其他用户的
+//    本机进程"这一面。要彻底关闭明文降级,用 GODOT_MCP_EDITOR_REQUIRE_CR_AUTH /
+//    GODOT_MCP_BRIDGE_REQUIRE_CR_AUTH=true。
+// 2) macOS 非 root 下 `lsof -t` 只列出当前用户进程且不带绑定地址——若同端口当前用户绑定通配地址
+//    (如 0.0.0.0/[::])而另一用户精准绑定 127.0.0.1,非 root lsof 看不到他人套接字。这是无特权
+//    macOS 进程的固有边界。
 //
 // 查询走子进程,只产出三态结论,不抛错。与 src/web-gui/server.ts 的端口归属探测同类但各自独立:
 // 那边只取 pid 供 kill 前比对,这边要的是"属主是不是我"。
@@ -62,9 +66,12 @@ function windowsPowerShellPath(): string {
 
 /**
  * 一条 PowerShell 判完,只输出一行 self/other/unknown:
- * 1) netstat -ano -p TCP 取"监听在本端口"的 pid(约 0.1s;Get-NetTCPConnection 查同样信息要 1.8s)。
+ * 1) 合并 `netstat -ano -p TCP` 与 `netstat -ano -p TCPv6` 取"监听在本端口"的 pid(约 0.1s;
+ *    Get-NetTCPConnection 查同样信息要 1.8s)。Windows 下 `-p TCP` 仅返回 IPv4(0 行 IPv6),
+ *    必须同时合并 `-p TCPv6`,否则纯 IPv6 监听会被漏检、双栈劫持场景也会漏掉 IPv6 监听者。
  *    只认外部地址为 0.0.0.0:0 / [::]:0 的行——这是监听套接字独有的形态,且是纯数字格式。
  *    不能按列数解析,也不能匹配 LISTENING:非英文系统上状态列是本地化文字(中文为"侦听")。
+ *    PID=0(内核/无属主可核的监听行)不静默丢弃,保留进入循环并归为 unknown(fail-closed)。
  * 2) CIM 查各 pid 的属主 SID(Win32_Process.GetOwnerSid),与当前用户 SID 比对。按 SID 而非
  *    用户名比对,不受系统语言和跨域重名影响。非管理员查不了系统进程的属主(返回码 2),归 unknown。
  * 多个监听者(IPv4/IPv6 各一个)时只要有一个不是本人就判 other;任一个查不出属主则 unknown。
@@ -75,13 +82,14 @@ export function buildWindowsProbeArgs(port: number): string[] {
     "$ErrorActionPreference='SilentlyContinue'",
     "$ProgressPreference='SilentlyContinue'",
     '$me=[System.Security.Principal.WindowsIdentity]::GetCurrent().User.Value',
-    `$p=@(netstat -ano -p TCP | ForEach-Object { $f=$_.Trim() -split '\\s+'; `
+    `$p=@((@(netstat -ano -p TCP)+@(netstat -ano -p TCPv6)) | ForEach-Object { $f=$_.Trim() -split '\\s+'; `
       + `if($f.Count -ge 5 -and $f[1] -match (':${port}$') -and $f[2] -match '^(\\[::\\]|0\\.0\\.0\\.0):0$' `
-      + `-and $f[-1] -match '^[1-9][0-9]*$'){ [int]$f[-1] } } | Select-Object -Unique)`,
+      + `-and $f[-1] -match '^[0-9]+$'){ [int]$f[-1] } } | Select-Object -Unique)`,
     "if(-not $me -or $p.Count -eq 0){'unknown';exit}",
     '$v=@(foreach($i in $p){'
+      + "if($i -eq 0){'unknown'}else{"
       + "$o=Get-CimInstance Win32_Process -Filter ('ProcessId='+$i) | Invoke-CimMethod -MethodName GetOwnerSid;"
-      + "if($null -eq $o -or $o.ReturnValue -ne 0 -or -not $o.Sid){'unknown'}elseif($o.Sid -eq $me){'self'}else{'other'}})",
+      + "if($null -eq $o -or $o.ReturnValue -ne 0 -or -not $o.Sid){'unknown'}elseif($o.Sid -eq $me){'self'}else{'other'}}})",
     "if($v -contains 'other'){'other'}elseif($v -contains 'unknown'){'unknown'}else{'self'}",
   ].join(';');
   return ['-NoProfile', '-NonInteractive', '-Command', script];
@@ -114,6 +122,31 @@ export function parseSsPids(stdout: string): number[] {
     if (Number.isInteger(n) && n > 0 && !out.includes(n)) out.push(n);
   }
   return out;
+}
+
+/**
+ * 按行解析 `ss -tlnpH` 监听输出:
+ * Linux 非 root 执行 `ss -tlnpH` 时,其他用户的监听套接字仍会输出 LISTEN 行但不带 `pid=`。
+ * 若同端口同时存在他用户的无 `pid=` 监听行与本用户的带 `pid=` 监听行,仅抽 `pid=` 会静默漏掉
+ * 他用户监听者并误判 self。因此逐行检查:只要存在任一非空行抽不到正整数 pid,就置
+ * `hasUnattributed=true`,调用方必须 fail-closed 返回 unknown。
+ */
+export function parseSsListeners(stdout: string): { pids: number[]; hasUnattributed: boolean } {
+  const pids: number[] = [];
+  let hasUnattributed = false;
+  for (const rawLine of stdout.split(/\r?\n/)) {
+    const line = rawLine.trim();
+    if (!line) continue;
+    const linePids = parseSsPids(line);
+    if (linePids.length === 0) {
+      hasUnattributed = true;
+      continue;
+    }
+    for (const pid of linePids) {
+      if (!pids.includes(pid)) pids.push(pid);
+    }
+  }
+  return { pids, hasUnattributed };
 }
 
 /** Linux `/proc/<pid>/status` 的 Uid 行:四个数依次是 real/effective/saved/fs,取 real。 */
@@ -149,7 +182,10 @@ const readUidDefault: UidReader = async (pid, run) => {
 /**
  * POSIX 判定。me = 当前用户 uid;useSs = 是否先试 ss(Linux 有 iproute2,macOS 没有)。
  * 单独导出并收齐平台相关依赖,是为了能在任何平台上用注入的命令结果测试这条路径。
- * 非 root 时 ss / lsof 只看得到自己的进程:别人的监听者查不出 pid → unknown(同样拒绝降级)。
+ * - Linux (`useSs=true`): `ss -tlnpH` 成功时按行检验——只要有任一监听行缺失 pid(非 root 看到
+ *   的他用户套接字),直接 unknown,不回落 lsof 以免非 root lsof 掩盖他人套接字;仅当 `ss` 命令
+ *   本身不可用/失败时才回落 lsof。
+ * - 多监听者保守优先级与 Windows 对齐:other > unknown > self。
  */
 export async function probePosix(
   port: number,
@@ -159,23 +195,33 @@ export async function probePosix(
 ): Promise<ListenerOwner> {
   if (me === undefined) return 'unknown';
   let pids: number[] = [];
+  let resolvedBySs = false;
   if (opts.useSs) {
     const ss = await run('ss', ['-tlnpH', `sport = :${port}`], PROBE_TIMEOUT_MS);
-    if (ss.ok) pids = parseSsPids(ss.stdout);
+    if (ss.ok) {
+      resolvedBySs = true;
+      const parsed = parseSsListeners(ss.stdout);
+      if (parsed.hasUnattributed) return 'unknown';
+      pids = parsed.pids;
+    }
   }
-  if (pids.length === 0) {
+  if (!resolvedBySs) {
     // lsof 无匹配时退出码为 1;不可用或看不到监听者都落到 unknown
     const lsof = await run('lsof', ['-t', '-nP', `-iTCP:${port}`, '-sTCP:LISTEN'], PROBE_TIMEOUT_MS);
     if (!lsof.ok) return 'unknown';
     pids = parsePidList(lsof.stdout);
   }
   if (pids.length === 0) return 'unknown';
+  let sawUnknown = false;
   for (const pid of pids) {
     const uid = await opts.readUid(pid, run);
-    if (uid === null) return 'unknown';
-    if (uid !== me) return 'other';
+    if (uid === null) {
+      sawUnknown = true;
+    } else if (uid !== me) {
+      return 'other';
+    }
   }
-  return 'self';
+  return sawUnknown ? 'unknown' : 'self';
 }
 
 // ─── 入口 ───────────────────────────────────────────────────────────────────

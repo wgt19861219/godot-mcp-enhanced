@@ -925,4 +925,101 @@ describe('EditorConnection', () => {
     expect(mockProbeOwner).not.toHaveBeenCalled();
     conn.disconnect();
   });
+
+  it('归属核验竞态:核验挂起期间 disconnect() → 旧探测返回 self 后不写降级记忆、不发明文、不计 authFailureCount', async () => {
+    let releaseProbe;
+    mockProbeOwner.mockImplementationOnce(() => new Promise((resolve) => { releaseProbe = resolve; }));
+    const receivedRaw = [];
+    fakeOldPluginReplyingError(receivedRaw);
+
+    const conn = new EditorConnection({ port, reconnect: false, secret: 'superseded-disconnect-secret' });
+    const p = conn.connect();
+    // 等到进入 probeListenerOwner(说明已收 auth_begin 错误并开始异步归属核验)
+    await vi.waitFor(() => expect(mockProbeOwner).toHaveBeenCalledTimes(1));
+
+    conn.disconnect();
+    releaseProbe('self');
+    await expect(p).rejects.toThrow(/superseded/i);
+
+    expect(receivedRaw.map((r) => JSON.parse(r).method)).toEqual(['auth_begin']);
+    expect(receivedRaw.some((r) => r.includes('superseded-disconnect-secret'))).toBe(false);
+    expect(conn._useLegacyAuth).toBe(false);
+    expect(conn.authFailureCount).toBe(0);
+  });
+
+  it('归属核验竞态:核验挂起期间发起新一轮 connect()(CR 握手成功)→ 旧探测唤醒后绝不向新 ws 发明文也不破坏新连接', async () => {
+    let releaseProbe;
+    mockProbeOwner.mockImplementationOnce(() => new Promise((resolve) => { releaseProbe = resolve; }));
+    let connIdx = 0;
+    const perConnRaw = [[], []];
+    wss.on('connection', (ws) => {
+      const idx = connIdx++;
+      ws.on('message', (data) => {
+        const raw = data.toString();
+        perConnRaw[idx]?.push(raw);
+        const msg = JSON.parse(raw);
+        if (idx === 0) {
+          // 第 1 条连接:旧插件回 -32001 触发异步归属核验
+          if (msg.method === 'auth_begin') {
+            ws.send(JSON.stringify({ jsonrpc: '2.0', id: msg.id, error: { code: -32001, message: 'Authentication required' } }));
+          }
+          return;
+        }
+        // 第 2 条连接:新版插件走完整 challenge-response
+        if (msg.method === 'auth_begin') {
+          ws.send(JSON.stringify({ jsonrpc: '2.0', id: msg.id, result: { challenge: 'a1b2c3d4e5f60718293a4b5c6d7e8f90' } }));
+        } else if (msg.method === 'auth_proof') {
+          ws.send(JSON.stringify({ jsonrpc: '2.0', id: msg.id, result: { authenticated: true } }));
+        }
+      });
+    });
+
+    const conn = new EditorConnection({ port, reconnect: false, secret: 'superseded-reconnect-secret' });
+    const first = conn.connect();
+    await vi.waitFor(() => expect(mockProbeOwner).toHaveBeenCalledTimes(1));
+
+    // 在第 1 条连接归属核验挂起时发起第 2 条连接并完成 CR 认证
+    await conn.connect();
+    expect(conn.isConnected()).toBe(true);
+
+    // 放行第 1 条连接挂起的探测(返回 self)
+    releaseProbe('self');
+    await expect(first).rejects.toThrow(/superseded/i);
+
+    // 新连接未被污染:无明文 secret 发到任意一条连接、降级记忆未置位、新连接保持已连已认证
+    expect(perConnRaw[0].some((r) => r.includes('superseded-reconnect-secret'))).toBe(false);
+    expect(perConnRaw[1].map((r) => JSON.parse(r).method)).toEqual(['auth_begin', 'auth_proof']);
+    expect(perConnRaw[1].some((r) => r.includes('superseded-reconnect-secret'))).toBe(false);
+    expect(conn._useLegacyAuth).toBe(false);
+    expect(conn.isConnected()).toBe(true);
+    expect(conn.authFailureCount).toBe(0);
+    conn.disconnect();
+  });
+
+  it('IPv6 回环地址 host="::1" 能正确拼装 ws://[::1]:port 并完成连接认证', async () => {
+    const wss6 = new WebSocketServer({ host: '::1', port: 0 });
+    await new Promise((resolve) => wss6.on('listening', resolve));
+    const port6 = wss6.address().port;
+    const receivedMethods = [];
+    wss6.on('connection', (ws) => {
+      ws.on('message', (data) => {
+        const msg = JSON.parse(data.toString());
+        receivedMethods.push(msg.method);
+        if (msg.method === 'auth_begin') {
+          ws.send(JSON.stringify({ jsonrpc: '2.0', id: msg.id, result: { challenge: 'a1b2c3d4e5f60718293a4b5c6d7e8f90' } }));
+        } else if (msg.method === 'auth_proof') {
+          ws.send(JSON.stringify({ jsonrpc: '2.0', id: msg.id, result: { authenticated: true } }));
+        }
+      });
+    });
+    const conn = new EditorConnection({ host: '::1', port: port6, reconnect: false, secret: 'ipv6-secret' });
+    try {
+      await conn.connect();
+      expect(receivedMethods).toEqual(['auth_begin', 'auth_proof']);
+      expect(conn.isConnected()).toBe(true);
+    } finally {
+      conn.disconnect();
+      await new Promise((resolve) => wss6.close(resolve));
+    }
+  });
 });

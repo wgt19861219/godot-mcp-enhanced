@@ -40,6 +40,33 @@ describe.skipIf(!process.env.GODOT_MCP_E2E_PEER_OWNER)('明文降级归属核验
     }
   });
 
+  it('editor(纯 IPv6 ::1):监听进程是本进程(本人)→ TCPv6 核验通过并完成明文降级认证', { timeout: 30_000 }, async () => {
+    const methods: string[] = [];
+    const wss6 = new WebSocketServer({ host: '::1', port: 0 });
+    wss6.on('connection', (ws) => {
+      ws.on('message', (data) => {
+        const msg = JSON.parse(data.toString()) as { id: number; method?: string };
+        methods.push(String(msg.method));
+        if (msg.method === 'auth_begin') {
+          ws.send(JSON.stringify({ jsonrpc: '2.0', id: msg.id, error: { code: -32001, message: 'Authentication required' } }));
+          return;
+        }
+        ws.send(JSON.stringify({ jsonrpc: '2.0', id: msg.id, result: { status: 'ok' } }));
+      });
+    });
+    await new Promise<void>((resolve) => wss6.on('listening', () => resolve()));
+    const port6 = (wss6.address() as AddressInfo).port;
+    const conn = new EditorConnection({ host: '::1', port: port6, reconnect: false, secret: 'e2e-real-editor-ipv6-secret' });
+    try {
+      await conn.connect();
+      expect(methods).toEqual(['auth_begin', 'auth']);
+      expect((conn as unknown as { _useLegacyAuth: boolean })._useLegacyAuth).toBe(true);
+    } finally {
+      conn.disconnect();
+      await new Promise<void>((resolve) => wss6.close(() => resolve()));
+    }
+  });
+
   it('bridge:监听进程是本进程(本人)→ 照旧明文降级,sendToBridge 成功', { timeout: 30_000 }, async () => {
     const SECRET = 'e2e-real-bridge-secret-0123456789abcdef';
     const registryDir = mkdtempSync(join(tmpdir(), 'gme-e2e-peer-reg-'));

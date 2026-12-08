@@ -10,6 +10,7 @@ import {
   parseWindowsVerdict,
   parsePidList,
   parseSsPids,
+  parseSsListeners,
   parseProcStatusUid,
   parsePsUid,
   type CommandOutcome,
@@ -46,12 +47,26 @@ describe('port-listener-owner: 纯解析函数', () => {
     expect(parsePsUid('')).toBeNull();
   });
 
-  it('buildWindowsProbeArgs:端口以整数进入脚本;监听套接字按外部地址识别,不依赖本地化的状态列', () => {
+  it('parseSsListeners:任意非空监听行缺 pid= 均标 hasUnattributed=true(防非 root 混行漏判)', () => {
+    expect(parseSsListeners('LISTEN 0 128 [::]:9090 [::]:* users:(("godot",pid=4242,fd=3))\n'))
+      .toEqual({ pids: [4242], hasUnattributed: false });
+    // 同端口双监听:第 1 行为他用户(无 pid=),第 2 行为本用户(有 pid=4242)→ 必须标 hasUnattributed
+    expect(parseSsListeners(
+      'LISTEN 0 128 127.0.0.1:9090 0.0.0.0:*\n' +
+      'LISTEN 0 128 [::]:9090 [::]:* users:(("godot",pid=4242,fd=3))\n',
+    )).toEqual({ pids: [4242], hasUnattributed: true });
+    expect(parseSsListeners('')).toEqual({ pids: [], hasUnattributed: false });
+  });
+
+  it('buildWindowsProbeArgs:端口以整数进入脚本;同时查 TCP 与 TCPv6、保留 PID=0 判 unknown,不依赖本地化状态列', () => {
     const args = buildWindowsProbeArgs(9090);
     expect(args.slice(0, 3)).toEqual(['-NoProfile', '-NonInteractive', '-Command']);
     expect(args[3]).toContain("(':9090$')");
     expect(args[3]).toContain('netstat -ano -p TCP');
+    expect(args[3]).toContain('netstat -ano -p TCPv6'); // Windows 下 -p TCP 仅输出 IPv4,必须合并 TCPv6
     expect(args[3]).toContain(String.raw`^(\[::\]|0\.0\.0\.0):0$`);  // 0.0.0.0:0 / [::]:0 = 监听套接字,IPv4 与 IPv6 两半边都要在
+    expect(args[3]).toContain('^[0-9]+$');             // 不静默丢弃 PID=0 监听行
+    expect(args[3]).toContain("if($i -eq 0){'unknown'}");
     expect(args[3]).not.toContain('LISTENING');       // 中文系统上状态列是"侦听",不能拿它匹配
     expect(args[3]).toContain('GetOwnerSid');          // 按 SID 比对,不按用户名
     expect(buildWindowsProbeArgs(65535)[3]).toContain("(':65535$')");
@@ -127,23 +142,53 @@ describe('probePosix(注入命令执行与 uid 读取)', () => {
     expect(readUid).not.toHaveBeenCalled();
   });
 
-  it('Linux:先用 ss;ss 没给出 pid 再回落 lsof', async () => {
+  it('Linux:先用 ss;仅当 ss 命令本身失败才回落 lsof;ss 存在无 pid 监听行时直接 unknown(不绕过)', async () => {
     stubPlatform('linux', () => 1000);
     const order: string[] = [];
     const viaSs: CommandRunner = async (file) => {
       order.push(file);
-      return file === 'ss' ? ok('users:(("godot",pid=4242,fd=3))\n') : fail();
+      return file === 'ss' ? ok('LISTEN 0 128 [::]:9090 [::]:* users:(("godot",pid=4242,fd=3))\n') : fail();
     };
     expect(await probePosix(9090, 1000, viaSs, { useSs: true, readUid: async () => 1000 })).toBe('self');
     expect(order).toEqual(['ss']);
 
+    // ss 不可用/执行失败 → 回落 lsof
     order.length = 0;
-    const viaLsof: CommandRunner = async (file) => {
+    const ssMissing: CommandRunner = async (file) => {
+      order.push(file);
+      return file === 'ss' ? fail() : ok('4242\n');
+    };
+    expect(await probePosix(9090, 1000, ssMissing, { useSs: true, readUid: async () => 1000 })).toBe('self');
+    expect(order).toEqual(['ss', 'lsof']);
+
+    // ss 成功但输出含无 pid= 的他用户监听行(单行或与本用户混行)→ 直接 unknown,绝不放行也不回落 lsof
+    order.length = 0;
+    const ssMixed: CommandRunner = async (file) => {
+      order.push(file);
+      return file === 'ss'
+        ? ok('LISTEN 0 128 127.0.0.1:9090 0.0.0.0:*\nLISTEN 0 128 [::]:9090 [::]:* users:(("godot",pid=4242,fd=3))\n')
+        : ok('4242\n');
+    };
+    expect(await probePosix(9090, 1000, ssMixed, { useSs: true, readUid: async () => 1000 })).toBe('unknown');
+    expect(order).toEqual(['ss']);
+
+    order.length = 0;
+    const ssOnlyOther: CommandRunner = async (file) => {
       order.push(file);
       return file === 'ss' ? ok('LISTEN 0 128 0.0.0.0:9090 0.0.0.0:*\n') : ok('4242\n');
     };
-    expect(await probePosix(9090, 1000, viaLsof, { useSs: true, readUid: async () => 1000 })).toBe('self');
-    expect(order).toEqual(['ss', 'lsof']);
+    expect(await probePosix(9090, 1000, ssOnlyOther, { useSs: true, readUid: async () => 1000 })).toBe('unknown');
+    expect(order).toEqual(['ss']);
+  });
+
+  it('POSIX 多监听者优先级与 Windows 对齐:other > unknown > self', async () => {
+    stubPlatform('linux', () => 1000);
+    // 第 1 个 pid 查不到 uid(null),第 2 个 pid 属于他用户(0)→ 应返回 other 而非被 null 短路成 unknown
+    const readUid: UidReader = async (pid) => (pid === 101 ? null : 0);
+    expect(await probePosix(9090, 1000, async () => ok('101\n202\n'), { useSs: false, readUid })).toBe('other');
+    // 一个 null 一个 self → unknown
+    const readUid2: UidReader = async (pid) => (pid === 101 ? null : 1000);
+    expect(await probePosix(9090, 1000, async () => ok('101\n202\n'), { useSs: false, readUid: readUid2 })).toBe('unknown');
   });
 
   it('取不到当前 uid,或进程在查询间隙退出 → unknown', async () => {
@@ -154,18 +199,23 @@ describe('probePosix(注入命令执行与 uid 读取)', () => {
 });
 
 // 真实环境冒烟(默认跳过):对本机真实监听跑一次生产实现(真起 PowerShell / lsof / ss)。
-// Windows 11 非管理员实测(2026-12-07):本进程监听 → self;系统服务占用的 135 / 445 → unknown
-// (查属主被拒,返回码 2);无人监听 → unknown。单次查询约 2s。
+// Windows 11 非管理员实测(2026-12-08):本进程 IPv4 与纯 IPv6(::1)监听 → 均判 self;
+// 系统服务占用的 135 / 445 → unknown(查属主被拒,返回码 2);无人监听 → unknown。单次查询约 2s。
 describe.skipIf(!process.env.GODOT_MCP_E2E_PEER_OWNER)('probeListenerOwner(真实环境,需 GODOT_MCP_E2E_PEER_OWNER=1)', () => {
-  it('本进程监听的端口判 self;无人监听的端口不判 self', async () => {
-    const server = createServer();
-    await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', () => resolve()));
-    const own = (server.address() as AddressInfo).port;
+  it('本进程 IPv4 与纯 IPv6(::1)监听的端口均判 self;无人监听的端口不判 self', async () => {
+    const server4 = createServer();
+    await new Promise<void>((resolve) => server4.listen(0, '127.0.0.1', () => resolve()));
+    const own4 = (server4.address() as AddressInfo).port;
+    const server6 = createServer();
+    await new Promise<void>((resolve) => server6.listen(0, '::1', () => resolve()));
+    const own6 = (server6.address() as AddressInfo).port;
     try {
-      expect(await probeListenerOwner(own)).toBe('self');
+      expect(await probeListenerOwner(own4)).toBe('self');
+      expect(await probeListenerOwner(own6)).toBe('self');
       expect(await probeListenerOwner(1)).not.toBe('self');
     } finally {
-      server.close();
+      server4.close();
+      server6.close();
     }
   }, 30_000);
 });
