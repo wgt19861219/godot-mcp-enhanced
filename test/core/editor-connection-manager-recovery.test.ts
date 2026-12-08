@@ -14,6 +14,15 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { WebSocketServer } from 'ws';
 
+// 2026-12-07: 明文降级前会查端口监听进程的归属(起子进程,Windows 实测约 2s)。本文件的重连链依赖
+// "探测拿不到 challenge → 降级明文"这条路径,替身为"当前用户"以保持时序;拒绝路径见
+// test/editor-connection.test.js。
+const { mockProbeOwner } = vi.hoisted(() => ({ mockProbeOwner: vi.fn(async () => 'self') }));
+vi.mock('../../src/core/port-listener-owner.js', () => ({
+  probeListenerOwner: mockProbeOwner,
+  PEER_UNVERIFIED: 'PEER_UNVERIFIED',
+}));
+
 vi.mock('../../src/core/editor-auth.js', () => ({
   waitForEditorSecret: vi.fn(),
 }));

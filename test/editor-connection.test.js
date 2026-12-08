@@ -3,11 +3,22 @@ import { createHmac } from 'node:crypto';
 import { EditorConnection, LEGACY_AUTH_RETRY_TTL_MS } from '../src/core/EditorConnection.js';
 import { WebSocketServer } from 'ws';
 
+// 2026-12-07 对端归属核验:明文降级前会查端口监听进程的归属(起子进程,Windows 实测约 2s)。
+// 这里一律替身为"当前用户"(self),让旧端降级用例保持原时序、不依赖本机有没有 PowerShell/lsof;
+// 拒绝路径的用例按需改返回值。
+const { mockProbeOwner } = vi.hoisted(() => ({ mockProbeOwner: vi.fn(async () => 'self') }));
+vi.mock('../src/core/port-listener-owner.js', () => ({
+  probeListenerOwner: mockProbeOwner,
+  PEER_UNVERIFIED: 'PEER_UNVERIFIED',
+}));
+
 describe('EditorConnection', () => {
   let wss;
   let port;
 
   beforeEach(() => {
+    mockProbeOwner.mockClear();
+    mockProbeOwner.mockResolvedValue('self');
     wss = new WebSocketServer({ port: 0 });
     port = wss.address().port;
   });
@@ -835,6 +846,83 @@ describe('EditorConnection', () => {
     conn._legacyAuthSince = Date.now();  // 刚降级,TTL 未过
     await conn.connect();
     expect(receivedMethods).toEqual(['auth']);  // 直接明文,无 auth_begin
+    conn.disconnect();
+  });
+
+  // ── 2026-12-07 对端归属核验:发明文之前先确认端口监听进程属于当前 OS 用户 ──────────
+
+  /** 伪造的旧端:对 auth_begin 回 -32001——修复前这一下就足以诱发明文 secret。 */
+  function fakeOldPluginReplyingError(receivedRaw) {
+    wss.on('connection', (ws) => {
+      ws.on('message', (data) => {
+        const msg = JSON.parse(data.toString());
+        receivedRaw.push(data.toString());
+        if (msg.method === 'auth_begin') {
+          ws.send(JSON.stringify({ jsonrpc: '2.0', id: msg.id, error: { code: -32001, message: 'Authentication required' } }));
+          return;
+        }
+        ws.send(JSON.stringify({ jsonrpc: '2.0', id: msg.id, result: { status: 'ok' } }));
+      });
+    });
+  }
+
+  it.each(['other', 'unknown'])('归属核验:监听进程 %s → 不降级,明文 secret 从未上线,降级记忆不写入', async (owner) => {
+    mockProbeOwner.mockResolvedValue(owner);
+    const receivedRaw = [];
+    fakeOldPluginReplyingError(receivedRaw);
+
+    const conn = new EditorConnection({ port, reconnect: false, secret: 'secret-must-stay-private' });
+    await expect(() => conn.connect()).rejects.toThrow(/PEER_UNVERIFIED/);
+    // 核心断言:只发过 auth_begin;带 secret 的明文 auth 从未发出
+    expect(receivedRaw.map((r) => JSON.parse(r).method)).toEqual(['auth_begin']);
+    expect(receivedRaw.some((r) => r.includes('secret-must-stay-private'))).toBe(false);
+    expect(conn._useLegacyAuth).toBe(false);
+    expect(mockProbeOwner).toHaveBeenCalledWith(port);
+    conn.disconnect();
+  });
+
+  it('归属核验:降级记忆在 TTL 内也跳不过——记忆已置位后监听进程变为他人,重连一个包都不发', async () => {
+    mockProbeOwner.mockResolvedValue('other');
+    const receivedRaw = [];
+    fakeOldPluginReplyingError(receivedRaw);
+
+    const conn = new EditorConnection({ port, reconnect: false, secret: 'ttl-secret' });
+    conn._useLegacyAuth = true;
+    conn._legacyAuthSince = Date.now();  // 刚降级,TTL 未过
+    await expect(() => conn.connect()).rejects.toThrow(/PEER_UNVERIFIED/);
+    expect(receivedRaw).toEqual([]);  // TTL 分支本就不发 auth_begin;明文 auth 也被核验拦下
+    conn.disconnect();
+  });
+
+  it('归属核验:监听进程属于当前用户(self)→ 照旧降级,旧插件兼容不受影响', async () => {
+    const receivedRaw = [];
+    fakeOldPluginReplyingError(receivedRaw);
+
+    const conn = new EditorConnection({ port, reconnect: false, secret: 'same-user-secret' });
+    await conn.connect();
+    expect(receivedRaw.map((r) => JSON.parse(r).method)).toEqual(['auth_begin', 'auth']);
+    expect(conn._useLegacyAuth).toBe(true);
+    conn.disconnect();
+  });
+
+  it('归属核验:challenge-response 成功路径不查询归属(常规连接没有这笔开销)', async () => {
+    const receivedMethods = [];
+    wss.on('connection', (ws) => {
+      ws.on('message', (data) => {
+        const msg = JSON.parse(data.toString());
+        receivedMethods.push(msg.method);
+        if (msg.method === 'auth_begin') {
+          ws.send(JSON.stringify({ jsonrpc: '2.0', id: msg.id, result: { challenge: 'a1b2c3d4e5f60718293a4b5c6d7e8f90' } }));
+          return;
+        }
+        ws.send(JSON.stringify({ jsonrpc: '2.0', id: msg.id, result: { authenticated: true } }));
+      });
+    });
+
+    const conn = new EditorConnection({ port, reconnect: false, secret: 'cr-secret' });
+    await conn.connect();
+    expect(receivedMethods).toEqual(['auth_begin', 'auth_proof']);
+    expect(mockProbeOwner).not.toHaveBeenCalled();
     conn.disconnect();
   });
 });

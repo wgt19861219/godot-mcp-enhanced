@@ -3,6 +3,7 @@ import WebSocket from 'ws';
 import { createHmac } from 'crypto';
 import { getLogger } from './logger.js';
 import { ConnectionError, InternalError } from './tool-errors.js';
+import { probeListenerOwner, PEER_UNVERIFIED } from './port-listener-owner.js';
 import { getErrorMessage } from '../types.js';
 
 // I-01: Auth uses a dedicated id outside the normal requestId sequence to avoid conflicts.
@@ -518,11 +519,15 @@ export class EditorConnection {
    *    服务端——旧插件回 -32001 后 close)→ 记忆降级 + warn。
    *    [已知残余面]协议感知的假监听者可伪造 -32001 诱降级收 secret——localhost 明文
    *    模型下不可根除,设 GODOT_MCP_EDITOR_REQUIRE_CR_AUTH=true 硬锁可拒一切降级。
+   *  - 对端归属核验(2026-12-07):两条降级路径在发明文之前都先确认端口监听进程属于当前
+   *    OS 用户(assertLegacyPeerTrusted);不是本人或核验不了 → 抛 PEER_UNVERIFIED,
+   *    降级记忆不写入,secret 不上线。残余面收窄为"同一用户下的其他进程"。
    *  - 探测超时(哑占位者不回应)→ **不降级**直接 fail(secret 不上线)。
    *  - GODOT_MCP_EDITOR_REQUIRE_CR_AUTH=true → 非成功 challenge 路径一律 fail。 */
   private async performAuth(): Promise<void> {
     // 批4-T2: 降级记忆 TTL 内直接明文;过期则往下重试 CR(成功复位,失败按降级矩阵处置)
     if (this._useLegacyAuth && Date.now() - this._legacyAuthSince < LEGACY_AUTH_RETRY_TTL_MS) {
+      await this.assertLegacyPeerTrusted();
       return this.legacyPlaintextAuth();
     }
     if (!this.ws || !this.editorSecret) {
@@ -544,6 +549,8 @@ export class EditorConnection {
           `challenge-response auth required (GODOT_MCP_EDITOR_REQUIRE_CR_AUTH=true) but handshake failed: ${e.message}`);
       }
       if (e.crFallback === true) {
+        // 对端归属核验:不通过即抛,降级记忆不写入,secret 不上线
+        await this.assertLegacyPeerTrusted();
         this._useLegacyAuth = true;
         this._legacyAuthSince = Date.now();
         getLogger().warn('editor',
@@ -600,6 +607,24 @@ export class EditorConnection {
   private requireCrAuth(): boolean {
     return process.env.GODOT_MCP_EDITOR_REQUIRE_CR_AUTH === 'true'
       || process.env.GODOT_MCP_REQUIRE_CR_AUTH === 'true';
+  }
+
+  /** 明文降级前的对端归属核验(2026-12-07):端口监听进程属于当前 OS 用户才允许发明文 secret。
+   *  other / unknown 一律拒绝(fail-closed),见 port-listener-owner.ts 的边界说明。
+   *  只守降级路径——challenge-response 成功路径不经此处,常规连接没有这笔查询开销。
+   *  副作用(排查"端口被占后 server 沉默降级"时须知):这里抛出的错误走 connect() 的认证失败分支,
+   *  会累加 authFailureCount、触发 reconnectExhausted → EditorConnectionManager 降级 headless;
+   *  认证失败后本实例不再自动重连,之后的 rebuild 新建实例(计数从 0 起)。 */
+  private async assertLegacyPeerTrusted(): Promise<void> {
+    const owner = await probeListenerOwner(this.options.port);
+    if (owner === 'self') return;
+    const why = owner === 'other' ? '不属于当前系统用户' : '的归属无法核验(查询不到、无权限或超时)';
+    getLogger().warn('editor',
+      `legacy plaintext auth refused: listener on port ${this.options.port} ${why} (owner=${owner}) — secret not sent`);
+    throw new ConnectionError(
+      `[PEER_UNVERIFIED] 端口 ${this.options.port} 上的监听进程${why},已拒绝明文认证(secret 未发送)。` +
+      '端口可能被其他程序占用:释放该端口,或用 GODOT_EDITOR_PORT 指向插件实际监听的端口。',
+      PEER_UNVERIFIED);
   }
 
   /** 旧明文 auth 握手(id=-1,单发 secret)——proof 模式探测失败后的降级路径,原 performAuth 逻辑原样保留。 */

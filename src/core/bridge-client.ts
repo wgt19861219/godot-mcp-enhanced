@@ -26,6 +26,7 @@ import { pokeRunSession } from './process-state.js';
 import { getDefaultRegistryDir, DEFAULT_PORT_START, DEFAULT_PORT_END } from './instance-manager.js';
 // 批4-T2: 与 EditorConnection 共用降级记忆 TTL(单一常量防两处 drift)
 import { LEGACY_AUTH_RETRY_TTL_MS } from './EditorConnection.js';
+import { probeListenerOwner, PEER_UNVERIFIED } from './port-listener-owner.js';
 
 export const BRIDGE_PORT = 9081;
 export const BRIDGE_HOST = 'localhost';
@@ -599,7 +600,9 @@ export function registerBridgePushHandler(handler: ((params: Record<string, unkn
  *  收到 JSON-RPC error 响应(旧 bridge 版本)→ 记忆降级重连一次明文 auth;探测超时
  *  (哑占位者不回应)**不降级**(防把 secret 主动送给占端口的假监听进程)。
  *  [已知残余面]协议感知的假监听者可伪造 -32001 诱降级收 secret——localhost 明文模型
- *  下不可根除,GODOT_MCP_REQUIRE_CR_AUTH=true 可硬锁拒一切降级。 */
+ *  下不可根除,GODOT_MCP_REQUIRE_CR_AUTH=true 可硬锁拒一切降级。
+ *  对端归属核验(2026-12-07):降级前先确认端口监听进程属于当前 OS 用户,不是本人或核验不了
+ *  就不发明文(抛 PEER_UNVERIFIED);残余面收窄为"同一用户下的其他进程"。 */
 async function _doConnect(timeout: number): Promise<Socket> {
   // 批4-T2: 降级记忆 TTL 内直接明文;过期则重试 CR(成功复位,失败按降级矩阵处置)
   // Nit-N1(2026-10-22 审查): 补 !_requireBridgeCrAuth()——与降级写入点(:470)和 probe
@@ -621,13 +624,16 @@ async function _doConnect(timeout: number): Promise<Socket> {
   } catch (err) {
     const e = err as Error & { authPhase?: string };
       if (e.authPhase === 'cr-probe' && !_requireBridgeCrAuth()) {
-      _bridgeLegacyAuth = true;
-      _bridgeLegacyAuthSince = Date.now();
       getLogger().warn('bridge',
         'auth_begin rejected with JSON-RPC error (old bridge) — falling back to legacy plaintext auth ' +
         '(mcp_bridge.gd 版本过旧?). secret 将明文经 TCP 传输(localhost 模型);' +
         '批4-T2: 降级记忆带 TTL(' + (LEGACY_AUTH_RETRY_TTL_MS / 60000) + 'min),过期后自动重试 proof 模式,无需重启.');
-      return _openSocket(timeout, true);
+      // 2026-12-07: 明文重连内置对端归属核验(见 _openSocket)。核验不过则抛 PEER_UNVERIFIED,
+      // 降级记忆不写入——记忆只在明文认证真正连上之后才置位。
+      const legacySock = await _openSocket(timeout, true);
+      _bridgeLegacyAuth = true;
+      _bridgeLegacyAuthSince = Date.now();
+      return legacySock;
     }
     throw err;
   }
@@ -637,6 +643,23 @@ async function _doConnect(timeout: number): Promise<Socket> {
 function _requireBridgeCrAuth(): boolean {
   return process.env.GODOT_MCP_REQUIRE_CR_AUTH === 'true'
       || process.env.GODOT_MCP_BRIDGE_REQUIRE_CR_AUTH === 'true';
+}
+
+/** 明文降级前的对端归属核验(2026-12-07,与 EditorConnection.assertLegacyPeerTrusted 同构):
+ *  端口监听进程属于当前 OS 用户才允许发明文 secret;other / unknown 一律拒绝(fail-closed),
+ *  边界见 port-listener-owner.ts。 */
+async function assertLegacyPeerTrusted(port: number): Promise<void> {
+  const owner = await probeListenerOwner(port);
+  if (owner === 'self') return;
+  const why = owner === 'other' ? '不属于当前系统用户' : '的归属无法核验(查询不到、无权限或超时)';
+  getLogger().warn('bridge',
+    `legacy plaintext auth refused: listener on port ${port} ${why} (owner=${owner}) — secret not sent`);
+  throw Object.assign(
+    new BridgeNotConnectedError(
+      `[PEER_UNVERIFIED] 端口 ${port} 上的监听进程${why},已拒绝明文认证(secret 未发送)。` +
+      '端口可能被其他程序占用,或与别的工具的 bridge 端口冲突:用 GODOT_MCP_BRIDGE_PORT 指定其他起点端口后重启游戏。'),
+    { code: PEER_UNVERIFIED, authPhase: 'legacy-guard' },
+  );
 }
 
 async function _openSocket(timeout: number, legacyAuth: boolean): Promise<Socket> {
@@ -676,6 +699,11 @@ async function _openSocket(timeout: number, legacyAuth: boolean): Promise<Socket
       'Ensure the game is running with the MCP Bridge autoload installed.'
     );
   }
+
+  // 2026-12-07 对端归属核验:legacy 明文路径的唯一入口(TTL 记忆分支与 cr-probe 降级分支都经
+  // _openSocket(timeout, true))。端口监听进程不属于当前用户或核验不了 → 抛 PEER_UNVERIFIED,
+  // 不建连、不发 secret。challenge-response 路径(legacyAuth=false)不经此处。
+  if (legacyAuth) await assertLegacyPeerTrusted(port);
 
   return new Promise((resolve, reject) => {
     // A1: 实际端口来自上方单次解析(多实例避让后可能非 9081;Task 4.4 与 secret 同源)
@@ -1114,7 +1142,8 @@ function sleep(ms: number): Promise<void> {
  *  旧 bridge 兼容:对 auth_begin 回 JSON-RPC error 的对端(旧版 GD)复刻 _doConnect
  *  降级矩阵——重开 socket 明文 auth 一次;GODOT_MCP_REQUIRE_CR_AUTH=true 拒降级。
  *  [已知残余面]协议感知的假监听者可伪造 error 诱降级(与 _doConnect 同款声明,
- *  localhost 明文模型下不可根除);哑占位者(不回应)从此拿不到 secret。 */
+ *  localhost 明文模型下不可根除);哑占位者(不回应)从此拿不到 secret。
+ *  对端归属核验(2026-12-07):降级探测同样先确认监听进程属于当前用户,否则直接 not-ready。 */
 function probeOnce(secretPath: string, port: number): Promise<boolean> {
   return new Promise((resolve) => {
     let secret: string;
@@ -1193,8 +1222,14 @@ function probeCr(port: number, secret: string, timeoutMs: number): Promise<boole
 
 /** 降级探测(旧 bridge):CR 探测收到 JSON-RPC error 后,重开 socket 明文 auth 一次。
  *  对齐 _doConnect 降级矩阵;_requireBridgeCrAuth() 时拒降级(保持 false)。 */
-function degradeProbeLegacy(port: number, secret: string, timeoutMs: number): Promise<boolean> {
-  if (_requireBridgeCrAuth()) return Promise.resolve(false);
+async function degradeProbeLegacy(port: number, secret: string, timeoutMs: number): Promise<boolean> {
+  if (_requireBridgeCrAuth()) return false;
+  // 2026-12-07: 与 _doConnect 同一道对端归属核验——不是本人或核验不了就不发明文,直接 not-ready。
+  if (await probeListenerOwner(port) !== 'self') {
+    getLogger().warn('bridge',
+      `probe: legacy plaintext auth refused — listener on port ${port} is not verified as owned by the current user (secret not sent)`);
+    return false;
+  }
   getLogger().info('bridge', 'probe: auth_begin rejected with JSON-RPC error (old bridge?) — probing with legacy plaintext auth once');
   return new Promise((resolve) => {
     let settled = false;

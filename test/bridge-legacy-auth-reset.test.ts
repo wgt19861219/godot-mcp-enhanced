@@ -7,6 +7,14 @@ import { mkdtempSync, mkdirSync, writeFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
+// 2026-12-07: 明文降级前会查端口监听进程的归属(起子进程)。这里替身为"当前用户",让本用例保持
+// 原时序、不依赖本机有没有 PowerShell/lsof/ss;拒绝路径见 bridge-legacy-peer-owner.test.ts。
+const { mockProbeOwner } = vi.hoisted(() => ({ mockProbeOwner: vi.fn(async () => 'self') }));
+vi.mock('../src/core/port-listener-owner.js', () => ({
+  probeListenerOwner: mockProbeOwner,
+  PEER_UNVERIFIED: 'PEER_UNVERIFIED',
+}));
+
 const SECRET = 'bridge-l11-secret-0123456789abcdef';
 let PORT = 0;
 
