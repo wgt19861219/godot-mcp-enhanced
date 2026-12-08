@@ -87,19 +87,19 @@ MCP client ──stdio──▶ enhanced server ──127.0.0.1:WS──▶ edit
 - **判定**:**accident guard + 弱对抗边界**。防 AI 注入的 GDScript 凭空 print 固定 marker 伪造成功输出(早期固定 marker 可伪造);随机 marker 后无法预知,只能真跑。
 - **已知限制**:GDScript 通过 `get_script()` 反射读取被注入的 marker 字面量回放(理论可行,沙箱已拦 `.get_script` 但反射变种未必穷尽)。
 
-### 2.6 editor 鉴权(WebSocket secret)★ localhost 强门控
+### 2.6 editor 鉴权(WebSocket secret + CR 握手 + 降级属主核验)★ localhost 强门控
 
-- **机制**:`src/core/editor-auth.ts:72-97`(readEditorSecret)、`:117-167`(waitForEditorSecret,**S-3 每轮 lstatSync 复检**防 TOCTOU)。GD 端 `addons/godot_mcp_server/websocket_server.gd:228`(强制 `127.0.0.1`)、`:51-137`(secret 生成 + symlink 预检 SEC-P2-2)、`:283-309`(per-peer auth + lockout)。secret 32 字节,经环境变量传(不经命令行,I-3)。权限:Windows icacls `/inheritance:r /grant ${user}:M`,POSIX `chmod 0o600`(`editor-auth.ts:32,59`),world-readable 拒绝。
+- **机制**:`src/core/editor-auth.ts:72-97`(readEditorSecret)、`:117-167`(waitForEditorSecret,**S-3 每轮 lstatSync 复检**防 TOCTOU)。GD 端 `addons/godot_mcp_server/websocket_server.gd:228`(强制 `127.0.0.1`)、`:51-137`(secret 生成 + symlink 预检 SEC-P2-2)、`:283-309`(per-peer auth + lockout)、`:410-432`(challenge-response 握手)。TS 端 `src/core/EditorConnection.ts:527-628` 默认先发 `auth_begin` 取 challenge 并以 HMAC-SHA256 `auth_proof` 完成认证(**secret 不上线路**)。为兼容旧版插件保留的明文降级路径(TTL 记忆 10min)自 2026-12-07/08 起先经 `src/core/port-listener-owner.ts` 核验端口监听进程属于当前 OS 用户(Windows 合并 `netstat -p TCP`/`TCPv6` + CIM `GetOwnerSid`,Linux `ss -tlnpH` 按行严检/回落 `lsof`,macOS `lsof`+`ps`),非本人或不可核验则 fail-closed 拒发 secret 并抛 `PEER_UNVERIFIED`。secret 32 字节,经环境变量传(不经命令行,I-3)。权限:Windows icacls `/inheritance:r /grant ${user}:M`,POSIX `chmod 0o600`(`editor-auth.ts:32,59`),world-readable 拒绝。
 - **判定**:**localhost 强门控**。
-- **已知限制**:① 多用户/共享主机其他用户读 secret 文件 → 本地提权(`websocket_server.gd:53-54` 自述,Godot FileAccess 无权限参数);② `GODOT_MCP_EDITOR_PERSISTENT_SECRET=true` 固定 secret 复用(测试用)。
+- **已知限制**:① 多用户/共享主机其他用户读 secret 文件 → 本地提权(`websocket_server.gd:53-54` 自述,Godot FileAccess 无权限参数);② 明文降级归属核验只能排除其他 OS 用户,同用户下其他进程占端口仍通过核验(需彻底禁明文降级设 `GODOT_MCP_EDITOR_REQUIRE_CR_AUTH=true` 或 `GODOT_MCP_REQUIRE_CR_AUTH=true`);③ macOS 非 root `lsof -t` 看不到他用户监听且不带绑定地址;④ `GODOT_MCP_EDITOR_PERSISTENT_SECRET=true` 固定 secret 复用(测试用)。
 
-### 2.7 TCP game bridge 鉴权(9081)★ localhost 强门控
+### 2.7 TCP game bridge 鉴权(9081,CR 握手 + 降级属主核验)★ localhost 强门控
 
 > ⚠️ **纠正**:竞品报告附录 C 曾称"game bridge 无鉴权"——**实测错误**。game bridge 有完整鉴权,与 editor 同强度。
 
-- **机制**:`src/tools/game-bridge.ts:17-18`(localhost)、`:99-145`(readBridgeSecret + symlink + ACL)、`:164-291`(auth handshake:TS 发 `{method:'auth',params:{secret}}`,GD 比对后返 `{authenticated:true}` 才通过)。GD 端 `src/scripts/mcp_bridge.gd:277`(强制 `127.0.0.1`)、`:294-430`(32 字符 secret + 0o600/icacls)、`:339-364`(_generate_secret)、per-peer lockout(`:27-28`)。
-- **判定**:**localhost 强门控**(bind + 32 字符 secret + handshake + ACL + symlink + lockout)。
-- **已知限制**:① TCP 9081 端口固定(可猜测);② plaintext 无 TLS(localhost 可接受);③ 多用户同机读 secret → 本地提权(同 editor)。
+- **机制**:`src/core/bridge-client.ts`(localhost `127.0.0.1`,readBridgeSecret + symlink + ACL;`:606-786` 默认 `auth_begin` → challenge → HMAC-SHA256 `auth_proof` 握手,secret 不上线路;明文降级唯一入口 `_openSocket(timeout, true)` 与就绪探测 `degradeProbeLegacy` 均在发明文前调用 `port-listener-owner.ts` 核验监听进程属于当前 OS 用户,否则 fail-closed 拒发并抛 `PEER_UNVERIFIED`)。GD 端 `src/scripts/mcp_bridge.gd`(强制 `127.0.0.1`,32 字符 secret + 0o600/icacls,challenge-response + per-peer lockout)。
+- **判定**:**localhost 强门控**(bind + 32 字符 secret + CR handshake + 降级属主核验 + ACL + symlink + lockout)。
+- **已知限制**:① TCP 9081 端口固定(可猜测,避让窗口 9081-9090);② 传输无 TLS(localhost 可接受);③ 同用户下其他进程占端口仍通过降级属主核验(彻底禁明文降级设 `GODOT_MCP_BRIDGE_REQUIRE_CR_AUTH=true` 或 `GODOT_MCP_REQUIRE_CR_AUTH=true`);④ 多用户同机读 secret → 本地提权(同 editor)。
 
 ### 2.8 multi-instance 隔离(HMAC,默认关闭)
 
@@ -177,3 +177,4 @@ MCP client ──stdio──▶ enhanced server ──127.0.0.1:WS──▶ edit
 |---|---|
 | 2026-08-13 | 初版(G8 速赢批),10 层防护实测声明 + 诚实限制。纠正附录 C「game bridge 无鉴权」误判(实测有完整鉴权)。 |
 | 2026-09-19 | 批6(批5审查挂账 N-d/N-e 处置):新增 T9(web-gui 越权侦察留痕)与诚实边界第 8 条;bridge 端口解析新增显式覆盖入口 `GODOT_MCP_BRIDGE_PORT_OVERRIDE`(`bridge-client.ts:134`,测试注入先例对齐 REGISTRY_DIR,发现类信息不涉安全边界)。 |
+| 2026-12-08 | 同步 §2.6 / §2.7:补记 editor 与 bridge 通道的 challenge-response 握手、明文降级前 OS 端口监听进程属主核验(`src/core/port-listener-owner.ts`,Windows `TCP`+`TCPv6` 合并与 PID=0 拒、Linux `ss` 按行严检、fail-closed `PEER_UNVERIFIED`)以及同用户残余面与 `REQUIRE_CR_AUTH` 硬锁开关。 |

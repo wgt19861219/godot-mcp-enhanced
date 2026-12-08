@@ -172,3 +172,22 @@
 - POSIX 分支（`ss` / `lsof` / `/proc` / `ps`）只有注入命令结果的单元测试，未在真实 Linux / macOS 上执行。
 - Windows 非管理员拿不到别的账户进程的属主，`other` 判定在本机只有替身用例覆盖。
 - 同一用户下的其他进程仍能通过核验（已声明的边界）；要彻底关闭明文降级用 `GODOT_MCP_EDITOR_REQUIRE_CR_AUTH` / `GODOT_MCP_BRIDGE_REQUIRE_CR_AUTH=true`。
+
+---
+
+## 二次独立审查与修复收口（2026-12-08）
+
+2026-12-08 对合入主仓后的 4 个提交（`460a29de`、`e795788e`、`503822a2`、`fae18dfe`）执行了独立代码审查与本机 Windows 实测，发现首轮纯静态审查遗漏的 4 项问题并已同步修复：
+
+| # | 级别 | 首轮漏检项 | 修复与证据 |
+|---|---|---|---|
+| 1 | 重要 | **Windows `netstat -ano -p TCP` 只查 IPv4（0 行 IPv6）**：本机 Windows 11 实测纯 IPv6 (`::1`) 监听返回 `unknown`，导致双栈劫持可绕过且纯 IPv6 合法端被误拒；另 `^[1-9][0-9]*$` 静默过滤 PID=0 监听行 | `D:\GitHub\godot-mcp-series\godot-mcp-enhanced\src\core\port-listener-owner.ts` 改为合并 `@(netstat -ano -p TCP)+@(netstat -ano -p TCPv6)` 并保留 PID=0 归为 `unknown`；`test/core/port-listener-owner.test.ts` 新增纯 `::1` 真实环境测试，实跑通过 |
+| 2 | 重要 | **Linux 非 root `ss` 混行绕过**：`parseSsPids` 只提取 `pid=` 而忽略不含 `pid=` 的他用户 LISTEN 行，且无 `pid=` 时回落 `lsof` 可能掩盖他人套接字；POSIX 遇首个 `uid === null` 提前短路成 `unknown` | 新增 `parseSsListeners` 按非空行校验，任意监听行缺 `pid=` 直接返回 `unknown` 且不回落 `lsof`（仅 `!ss.ok` 时回落）；多监听者按 `other > unknown > self` 与 Windows 对齐，单测补齐 |
+| 3 | 中 | **`EditorConnection.performAuth()` 2~8s 异步阻塞期缺少代际校验**：挂起期间 `disconnect()` 或新一轮 `connect()` 发生后，旧探测唤醒会脏写 `_useLegacyAuth`、向新 `ws` 发明文或累加新连接 `authFailureCount`；TTL 分支早于判空守卫 | `D:\GitHub\godot-mcp-series\godot-mcp-enhanced\src\core\EditorConnection.ts` 为 `performAuth`/`challengeResponseAuth`/`legacyPlaintextAuth` 传入 `gen`/`ws`、前置判空、每次 `await` 后及 `connect()` 成功/异常分支复核代际；`test/editor-connection.test.js` 补两条竞态回归用例通过 |
+| 4 | 文档 | `docs/THREAT_MODEL.md` §2.6/§2.7 仍停留在旧明文描述；`README.md` 与 `docs/使用指南.md` 环境变量表缺 `GODOT_MCP_EDITOR_REQUIRE_CR_AUTH`；本审查文档前文含临时 worktree 失效路径与行号漂移（注：前文作为历史快照保留，现行主仓路径请以 `D:\GitHub\godot-mcp-series\godot-mcp-enhanced\` 为准） | 已同步更新 `docs/THREAT_MODEL.md`、`README.md`、`docs/使用指南.md`、`CHANGELOG.md` 并在 `port-listener-owner.ts` 头注释补明 macOS 非 root `lsof -t` 边界 |
+| 5 | 附带修复 | `EditorConnection.ts:213` 拼接 WebSocket URL 时对 `host === '::1'` 未包方括号（白名单允许 `::1`，但裸拼 `ws://::1:port` 会抛 `Invalid URL`） | `EditorConnection.ts` 改为 `host.includes(':') ? \`[\${host}]\` : host`（保持 `ws://` 单点）；在 `test/editor-connection.test.js` 与 `test/e2e-legacy-peer-owner-real.test.ts` 补齐 `host="::1"` 单测与 Windows 真机明文降级端到端用例 |
+
+### 二次修复验证证据（2026-12-08）
+
+- `npm run build`、`npm run lint`（`--max-warnings 533`，0 error）、`npm run diff-matrix`（no drift）、`check-token-budget` 全绿；
+- `GODOT_MCP_E2E_PEER_OWNER=1` 定向回归 10 文件 270 用例全绿（含本机 Windows 11 真机 IPv4 + 纯 IPv6 `::1` 端口探测与 `EditorConnection` 纯 `::1` 明文降级端到端验证、EditorConnection 两项代际竞态用例、Linux `ss` 混行与 POSIX 多监听优先级用例、`defects-fixed` 回归网）。
