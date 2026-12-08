@@ -536,6 +536,26 @@ describe('runtime handleTool — run_tests', () => {
     const result = await rp;
     const parsed = JSON.parse(result.content[0].text);
     expect(parsed.passed).toBe('6');
+    expect(parsed.tests_run).toBe(6);
+    expect(parsed.tests_failed).toBe(0);
+    expect(parsed.verdict).toBe('passed');
+  });
+
+  it('P1-1 单进程零测试不算通过:exit_code=0 且 0 用例执行 → verdict=no_tests 附 warning', async () => {
+    for (const output of ['Tests: 0\nFailed: 0\n', 'Totals\n------\nTests                 0\n', '']) {
+      const proc = mockProc();
+      setupSpawnMock(proc);
+      const rp = handleTool('runtime', {
+        action: 'run_tests',
+        project_path: '/fake/project',
+      }, createMockCtx());
+      emitProcessEvents(proc, output, 0);
+      const parsed = JSON.parse((await rp).content[0].text);
+      expect(parsed.exit_code).toBe(0);
+      expect(parsed.tests_run).toBe(0);
+      expect(parsed.verdict).toBe('no_tests');
+      expect(parsed.warning).toContain('No tests were executed');
+    }
   });
 
   it('GUT 9.7 格式带 ANSI 色码也能解析(输出实含 \\x1b[33m 等)', async () => {
@@ -892,6 +912,43 @@ describe('runtime handleTool — run_tests 分片模式(D6)', () => {
     }, createMockCtx());
     expect(result.content[0].text).toContain('no test scripts');
     expect(spawn).not.toHaveBeenCalled();
+  });
+
+  it('P1-1 分片全零测试不算通过:total_tests=0 且 exit 0 → all_passed=false、verdict=no_tests 附 warning', async () => {
+    setupFlatTestDir(['test_empty_a.gd', 'test_empty_b.gd']);
+    shardSpawn(['Tests: 0\nFailed: 0\n', ''], [0, 0]);
+
+    const result = await handleTool('runtime', {
+      action: 'run_tests',
+      project_path: '/fake/project',
+      shards: 2,
+    }, createMockCtx());
+
+    const parsed = JSON.parse(result.content[0].text);
+    expect(parsed.total_tests).toBe(0);
+    expect(parsed.total_failed).toBe(0);
+    expect(parsed.all_passed).toBe(false);
+    expect(parsed.verdict).toBe('no_tests');
+    expect(parsed.warning).toContain('total_tests=0');
+    expect(parsed.shard_results.every(s => s.no_tests === true)).toBe(true);
+  });
+
+  it('P1-1 分片仅个别片 0 用例(如辅助脚本)但整轮有通过用例:all_passed=true、verdict=passed', async () => {
+    setupFlatTestDir(['helper.gd', 'test_real.gd']);
+    shardSpawn(['', 'Tests: 3\nFailed: 0\n'], [0, 0]);
+
+    const result = await handleTool('runtime', {
+      action: 'run_tests',
+      project_path: '/fake/project',
+      shards: 2,
+    }, createMockCtx());
+
+    const parsed = JSON.parse(result.content[0].text);
+    expect(parsed.total_tests).toBe(3);
+    expect(parsed.all_passed).toBe(true);
+    expect(parsed.verdict).toBe('passed');
+    expect(parsed.shard_results[0].no_tests).toBe(true);
+    expect(parsed.shard_results[1].no_tests).toBeUndefined();
   });
 });
 

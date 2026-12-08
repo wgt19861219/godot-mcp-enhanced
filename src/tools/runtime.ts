@@ -658,6 +658,8 @@ async function runShardedTests(opts: {
 
     const tests = gutCountMatches(r.out, GUT_TESTS_PATTERNS).reduce((s, v) => s + (Number(v) || 0), 0);
     const failed = gutCountMatches(r.out, GUT_FAILED_PATTERNS).reduce((s, v) => s + (Number(v) || 0), 0);
+    const shardStatus = r.memKill ? 'mem_killed'
+      : (r.timedOut ? 'timeout' : (r.spawnError ? 'error' : (r.exitCode === 0 && failed === 0 ? 'ok' : 'failed')));
     shardResults.push({
       shard: i + 1,
       files: shardTests.length,
@@ -666,8 +668,8 @@ async function runShardedTests(opts: {
       failed,
       // 内存治理 Task 5:被看门狗杀的片标 mem_killed(失败片不中断后续片——其余片统计
       // 仍有价值,归因报文片级附上,首个被杀片升格进汇总顶层)。
-      status: r.memKill ? 'mem_killed'
-        : (r.timedOut ? 'timeout' : (r.spawnError ? 'error' : (r.exitCode === 0 && failed === 0 ? 'ok' : 'failed'))),
+      status: shardStatus,
+      ...(shardStatus === 'ok' && tests === 0 ? { no_tests: true } : {}),
       spawn_error: r.spawnError,
       ...(r.memKill ? { mem_kill: formatMemKillMessage(r.memKill) } : {}),
       raw_output: r.out.length > SHARD_TAIL
@@ -678,6 +680,12 @@ async function runShardedTests(opts: {
 
   const totalTests = shardResults.reduce((s, x) => s + x.tests, 0);
   const totalFailed = shardResults.reduce((s, x) => s + x.failed, 0);
+  // 2026-12-08 (P1-1 零测试不算通过): 全部分片合计 0 用例执行时绝不判 all_passed=true,
+  // 显式输出 verdict='no_tests' 与 warning,防脚本在但 0 用例执行/全部跳过被误读为通过。
+  const shardsHealthy = totalFailed === 0 && shardResults.every(x => x.status === 'ok');
+  const verdict: 'passed' | 'failed' | 'no_tests' = !shardsHealthy
+    ? 'failed'
+    : (totalTests === 0 ? 'no_tests' : 'passed');
   // 内存治理 Task 5:首个被杀片的归因升格顶层(agent 单看汇总即见,不必逐片翻)
   const firstMemKill = shardResults.find(x => x.status === 'mem_killed' && typeof x.mem_kill === 'string');
   return {
@@ -689,7 +697,9 @@ async function runShardedTests(opts: {
         shards: shardResults.length,
         total_tests: totalTests,
         total_failed: totalFailed,
-        all_passed: totalFailed === 0 && shardResults.every(x => x.status === 'ok'),
+        all_passed: verdict === 'passed',
+        verdict,
+        ...(verdict === 'no_tests' ? { warning: 'No tests were executed across all shards (total_tests=0); result is not a pass.' } : {}),
         timeout_per_shard_s: timeoutSecs,
         ...(firstMemKill ? { mem_budget_exceeded: firstMemKill.mem_kill } : {}),
         shard_results: shardResults,
@@ -905,8 +915,17 @@ export async function handleTool(name: string, args: Record<string, unknown>, ct
         if (r.spawnError) {
           return { content: [{ type: 'text', text: `Error: ${r.spawnError}` }], isError: true };
         }
-        const passed = gutCountMatches(r.out, GUT_TESTS_PATTERNS).join(', ');
-        const failed = gutCountMatches(r.out, GUT_FAILED_PATTERNS).join(', ');
+        const passedMatches = gutCountMatches(r.out, GUT_TESTS_PATTERNS);
+        const failedMatches = gutCountMatches(r.out, GUT_FAILED_PATTERNS);
+        const passed = passedMatches.join(', ');
+        const failed = failedMatches.join(', ');
+        const testsRun = passedMatches.reduce((s, v) => s + (Number(v) || 0), 0);
+        const testsFailed = failedMatches.reduce((s, v) => s + (Number(v) || 0), 0);
+        // 2026-12-08 (P1-1): 单进程路径补齐显式 verdict 与数值统计,保留既有字段零破坏;
+        // exit_code=0 但 tests_run=0 时判 verdict='no_tests' 并附 warning。
+        const verdict: 'passed' | 'failed' | 'no_tests' = (r.exitCode !== 0 || testsFailed > 0)
+          ? 'failed'
+          : (testsRun === 0 ? 'no_tests' : 'passed');
         // I-11: Truncate raw_output to prevent excessive MCP channel bandwidth
         const MAX_RAW_OUTPUT = 50_000;
         const rawOutput = r.out.length > MAX_RAW_OUTPUT
@@ -919,6 +938,10 @@ export async function handleTool(name: string, args: Record<string, unknown>, ct
               exit_code: r.exitCode,
               passed,
               failed,
+              tests_run: testsRun,
+              tests_failed: testsFailed,
+              verdict,
+              ...(verdict === 'no_tests' ? { warning: 'No tests were executed (tests_run=0); result is not a pass.' } : {}),
               raw_output: rawOutput,
             }, null, 2),
           }],
