@@ -130,7 +130,17 @@ function handleDiscover(args: Record<string, unknown>): ToolResult {
   const top = Math.min(Math.max(Number(args.top) || 8, 1), 20);
   const terms = query.split(/[\s,，]+/).filter(Boolean).map(t => t.toLowerCase());
   const active = getActiveGroups();
-  const scored: Array<{ tool: string; group: string; active: boolean; score: number; matched: string[]; description: string; hint: string }> = [];
+  const scored: Array<{
+    tool: string;
+    group: string;
+    active: boolean;
+    score: number;
+    matched: string[];
+    access: 'read-only' | 'modifies' | 'destructive';
+    annotations: { readOnly: boolean; destructive: boolean; idempotent: boolean };
+    description: string;
+    hint: string;
+  }> = [];
   for (const def of getAllToolDefinitions()) {
     // N-2(审查): ALWAYS_ALLOWED 工具(manage_tools/testing 等)不在 TOOL_GROUPS 反向映射里,
     // 回填 'always-allowed'(它们常驻可用,无组概念)而非误导性的 'unknown'
@@ -148,12 +158,23 @@ function handleDiscover(args: Record<string, unknown>): ToolResult {
     }
     if (score <= 0) continue;
     const isActive = active.has(group) || ALWAYS_ALLOWED_TOOLS.has(def.name);
+    // 2026-12-08 (P1-3): 从 module-loader 注册时已注入的 MCP ToolAnnotations 透出行为提示,
+    // 让按需发现的 agent 在激活前即知晓该工具是只读、修改还是含破坏性操作。
+    const ann = def.annotations;
+    const readOnly = ann?.readOnlyHint === true;
+    const destructive = ann?.destructiveHint === true;
+    const idempotent = ann?.idempotentHint === true;
+    const access: 'read-only' | 'modifies' | 'destructive' = readOnly
+      ? 'read-only'
+      : (destructive ? 'destructive' : 'modifies');
     scored.push({
       tool: def.name,
       group,
       active: isActive,
       score,
       matched: [...matched],
+      access,
+      annotations: { readOnly, destructive, idempotent },
       description: (def.description ?? '').slice(0, 120),
       hint: isActive ? '已激活,可直接调用' : `manage_tools activate ["${group}"] 后可用(再调用该工具)`,
     });

@@ -19,7 +19,20 @@ registerAllModules();
  */
 
 describe('P5-1: discover 按需发现评分', () => {
-  async function discover(query: string, top?: number): Promise<{ data: { total_matched: number; results: Array<{ tool: string; group: string; active: boolean; score: number; hint: string }> } }> {
+  async function discover(query: string, top?: number): Promise<{
+    data: {
+      total_matched: number;
+      results: Array<{
+        tool: string;
+        group: string;
+        active: boolean;
+        score: number;
+        access: 'read-only' | 'modifies' | 'destructive';
+        annotations: { readOnly: boolean; destructive: boolean; idempotent: boolean };
+        hint: string;
+      }>;
+    };
+  }> {
     const mod = getModuleForTool('manage_tools');
     const result = await mod!.handleTool('manage_tools', { action: 'discover', query, ...(top !== undefined ? { top } : {}) }, {} as never);
     const text = result!.content.map(c => 'text' in c ? c.text : '').join('');
@@ -69,6 +82,31 @@ describe('P5-1: discover 按需发现评分', () => {
     const result = await mod!.handleTool('manage_tools', { action: 'discover', query: '  ' }, {} as never);
     const text = result!.content.map(c => 'text' in c ? c.text : '').join('');
     expect(text).toContain('INVALID_PARAMS');
+  });
+
+  it('DISC-f(P1-3): 每条结果透出行为提示 access 与 annotations(只读/修改/破坏性)', async () => {
+    // 只读工具: docs
+    const rDocs = await discover('docs');
+    const docs = rDocs.data.results.find(x => x.tool === 'docs');
+    expect(docs).toBeDefined();
+    expect(docs!.access).toBe('read-only');
+    expect(docs!.annotations).toEqual({ readOnly: true, destructive: false, idempotent: true });
+
+    // 破坏性工具: scene(含 remove_node / merge_scene)
+    const rScene = await discover('scene');
+    const scene = rScene.data.results.find(x => x.tool === 'scene');
+    expect(scene).toBeDefined();
+    expect(scene!.access).toBe('destructive');
+    expect(scene!.annotations.readOnly).toBe(false);
+    expect(scene!.annotations.destructive).toBe(true);
+
+    // 非只读且非破坏性修改工具: tilemap / ui
+    const rUi = await discover('ui');
+    const ui = rUi.data.results.find(x => x.tool === 'ui');
+    expect(ui).toBeDefined();
+    expect(ui!.access).toBe('modifies');
+    expect(ui!.annotations.readOnly).toBe(false);
+    expect(ui!.annotations.destructive).toBe(false);
   });
 });
 
