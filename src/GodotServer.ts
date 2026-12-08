@@ -959,36 +959,14 @@ export class GodotServer {
       // warn 日志在 transport 关闭后安全。
       try { await this.server.close(); } catch { /* best-effort: 已损坏或重复关闭 */ }
       serverClosed = true;
+
+      // ── 阶段 1(2026-12-08 P1-4): 毫秒级本地状态/定时器/句柄清理前置 ────────────
+      // Windows 上 Claude Code 关 stdin 后仅给 300ms 宽限即结束进程树。将所有无需等待
+      // 外部进程的本地清理(inflight、定时器、watchdog、DAP、profiler、overrides、
+      // guard、healthMonitor、stateStore、agentCtx)全部前置到长耗时等待(QA run 收尾、
+      // Web GUI/HTTP 停机、killAllRunSessions)之前,确保 300ms 被杀窗口内本地状态已落净。
       // P4-3: 清本进程 in-flight 记录文件(正常退出不留孤儿;异常死亡才留 → 下个启动报丧)
       await safeStep('clearInflight', () => clearAllInflight());
-      // H-4 (2026-09-17 审查): dap 会话纳入清理链——销毁全部 DAP TCP socket + 清簿记。
-      // 此前 dap socket 完全不在 close() 管辖(模块级 _sessions),热重启/测试隔离泄漏长寿命连接。
-      await safeStep('closeDapSessions', () => closeAllDapSessions());
-      // Web GUI 停机(设计 §3.2):SSE end → closeAllConnections → close → 删登记(顺序在 WebGuiServer.stop 内)
-      if (this.webGuiServer) {
-        const gui = this.webGuiServer;
-        this.webGuiServer = null;
-        this.webGuiActive = false;
-        await safeStep('stopWebGui', () => gui.stop());
-      }
-      // P2-1: 自动卸载 overrides(graceful shutdown 时清理,防半装状态)。
-      // 仅对已知项目路径卸载(editorProjectPath);headless 模式下项目路径不持久化,
-      // agent 须手动调 uninstall_override action。
-      const editorProjectPath = this.editorMgr?.getProjectPath() ?? null;
-      if (this.options.overrides && this.options.overrides.length > 0 && editorProjectPath) {
-        await safeStep('auto-uninstall overrides', async () => {
-          const { uninstallAllOverrides } = await import('./core/overrides.js');
-          const n = uninstallAllOverrides(editorProjectPath);
-          if (n > 0) getLogger().info('godot-mcp', `Auto-uninstalled ${n} overrides from ${editorProjectPath}`);
-        });
-      }
-      // Task 5(PR-1b): 优雅收尾进行中 QA run——置取消并等待 settle(报告落 CANCELLED +
-      // 录制证据落盘)。须在 killProcess 前:run loop 收尾依赖 bridge/游戏进程仍活着;
-      // 等待上限 min(60s, ttl) 见 cancelAndAwaitWorkingRun;超时放弃等,killProcess 兜底。
-      await safeStep('cancel running qa run', async () => {
-        const { cancelled, settled } = await cancelAndAwaitWorkingRun();
-        if (cancelled && !settled) getLogger().warn('godot-mcp', `qa run ${cancelled} 未在收尾窗口内 settle(进程级兜底兜住)`);
-      });
       // 报告②P0：先停周期扫描，防与下方 kill 逻辑竞争。
       if (this.orphanScanTimer) {
         clearInterval(this.orphanScanTimer);
@@ -1007,10 +985,62 @@ export class GodotServer {
         clearInterval(this.leaseHeartbeatTimer);
         this.leaseHeartbeatTimer = null;
       }
-      // 行225：停 MULTI_INSTANCE 接收端（HTTP server + 心跳 + 清 registry）。
       if (this.instanceHeartbeatTimer) {
         clearInterval(this.instanceHeartbeatTimer);
         this.instanceHeartbeatTimer = null;
+      }
+      // Clean up guard cleanup timer and pending tokens
+      await safeStep('guard.cleanup', () => guard.cleanup());
+      // Stop health monitor heartbeat
+      await safeStep('healthMonitor.stopHeartbeat', () => this.dispatcher?.getHealthMonitor().stopHeartbeat());
+      // H-4 (2026-09-17 审查): dap 会话纳入清理链——销毁全部 DAP TCP socket + 清簿记。
+      // 此前 dap socket 完全不在 close() 管辖(模块级 _sessions),热重启/测试隔离泄漏长寿命连接。
+      await safeStep('closeDapSessions', () => closeAllDapSessions());
+      // M-9 (2026-09-17 审查): killProcess 5s 超时兜底路径不等 proc close 事件,
+      // profiler 的 net.Server 须直关(此前依赖游戏进程退出触发 socket close 的间接
+      // 事件链,超时兜底路径下端口/句柄泄漏)。引用同步清对齐 runtime.ts stop 先例(I-1)。
+      await safeStep('stopFunctionProfiler', () => {
+        const ctx = this.dispatcher?.getContext();
+        const p = ctx?.functionProfiler;
+        if (p) {
+          try { p.close(); } catch { /* best-effort */ }
+          if (ctx) ctx.functionProfiler = undefined;
+        }
+      });
+      // P2-1: 自动卸载 overrides(graceful shutdown 时清理,防半装状态)。
+      // 仅对已知项目路径卸载(editorProjectPath);headless 模式下项目路径不持久化,
+      // agent 须手动调 uninstall_override action。
+      const editorProjectPath = this.editorMgr?.getProjectPath() ?? null;
+      if (this.options.overrides && this.options.overrides.length > 0 && editorProjectPath) {
+        await safeStep('auto-uninstall overrides', async () => {
+          const { uninstallAllOverrides } = await import('./core/overrides.js');
+          const n = uninstallAllOverrides(editorProjectPath);
+          if (n > 0) getLogger().info('godot-mcp', `Auto-uninstalled ${n} overrides from ${editorProjectPath}`);
+        });
+      }
+      // 状态持久化 — 刷盘并清理(flush 抛错不阻断 destroy 与后续清理)
+      if (this.stateStore) {
+        const store = this.stateStore;
+        this.stateStore = null;
+        await safeStep('stateStore.flush', () => store.flush());
+        await safeStep('stateStore.destroy', () => store.destroy());
+      }
+      try { this.agentCtx.destroy(); } catch { /* best-effort: 不阻断后续清理 */ }
+
+      // ── 阶段 2: 可能阻塞的异步收尾(QA run / HTTP / editor / 游戏进程) ──────────
+      // Task 5(PR-1b): 优雅收尾进行中 QA run——置取消并等待 settle(报告落 CANCELLED +
+      // 录制证据落盘)。须在 killProcess 前:run loop 收尾依赖 bridge/游戏进程仍活着;
+      // 等待上限 min(60s, ttl) 见 cancelAndAwaitWorkingRun;超时放弃等,killProcess 兜底。
+      await safeStep('cancel running qa run', async () => {
+        const { cancelled, settled } = await cancelAndAwaitWorkingRun();
+        if (cancelled && !settled) getLogger().warn('godot-mcp', `qa run ${cancelled} 未在收尾窗口内 settle(进程级兜底兜住)`);
+      });
+      // Web GUI 停机(设计 §3.2):SSE end → closeAllConnections → close → 删登记(顺序在 WebGuiServer.stop 内)
+      if (this.webGuiServer) {
+        const gui = this.webGuiServer;
+        this.webGuiServer = null;
+        this.webGuiActive = false;
+        await safeStep('stopWebGui', () => gui.stop());
       }
       if (this.httpReceiver) {
         try { await this.httpReceiver.stop(); } catch { /* best-effort */ }
@@ -1036,17 +1066,6 @@ export class GodotServer {
       // (killProcess 活跃 proc + setProcessBusy(false) + setRunningProcess(null))
       // 的 per-key 超集:status→stopping、killProcess、快照挪移均由其内部承接。
       await safeStep('killAllRunSessions', () => ps.killAllRunSessions());
-      // M-9 (2026-09-17 审查): killProcess 5s 超时兜底路径不等 proc close 事件,
-      // profiler 的 net.Server 须直关(此前依赖游戏进程退出触发 socket close 的间接
-      // 事件链,超时兜底路径下端口/句柄泄漏)。引用同步清对齐 runtime.ts stop 先例(I-1)。
-      await safeStep('stopFunctionProfiler', () => {
-        const ctx = this.dispatcher?.getContext();
-        const p = ctx?.functionProfiler;
-        if (p) {
-          try { p.close(); } catch { /* best-effort */ }
-          if (ctx) ctx.functionProfiler = undefined;
-        }
-      });
       // B-T4: 清理 in-flight short-running gdscript spawn（gdscript-executor 注册）。
       // 原 close 只 kill run_project 长进程,挂起脚本 + close → 孤儿无兜底。
       // getSpawnedGodotPids 此时通常已空（exit/error/timeout 三路径均 unregister），
@@ -1057,18 +1076,6 @@ export class GodotServer {
           ps.unregisterSpawnedGodotPid(pid);
         } catch { /* best-effort: 已退出 / killPidTree 内部吞错 */ }
       }
-      // Clean up guard cleanup timer and pending tokens
-      await safeStep('guard.cleanup', () => guard.cleanup());
-      // Stop health monitor heartbeat
-      await safeStep('healthMonitor.stopHeartbeat', () => this.dispatcher?.getHealthMonitor().stopHeartbeat());
-      // 状态持久化 — 刷盘并清理(flush 抛错不阻断 destroy 与后续 server.close)
-      if (this.stateStore) {
-        const store = this.stateStore;
-        this.stateStore = null;
-        await safeStep('stateStore.flush', () => store.flush());
-        await safeStep('stateStore.destroy', () => store.destroy());
-      }
-      try { this.agentCtx.destroy(); } catch { /* best-effort: 不阻断 server.close + 引用清理 */ }
       // M-10 (2026-09-17 审查): 首步清理后,close 窗口内并发工具调用的 markInflight
       // 会重建 in-flight 文件,末步再清一次(否则正常退出也留孤儿 → 下个启动误报丧)。
       await safeStep('clearInflightFinal', () => clearAllInflight());

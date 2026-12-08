@@ -378,6 +378,38 @@ describe('GodotServer', () => {
         rmSync(dir, { recursive: true, force: true });
       }
     });
+
+    // ── P1-4 (2026-12-08): Windows 300ms stdio 退出宽限——毫秒级本地清理前置 ─────
+    it('close() 将 stateStore.flush / closeAllDapSessions 等本地清理前置到耗时的 killAllRunSessions / webGui.stop 之前(P1-4)', async () => {
+      const order = [];
+      const dapSpy = vi.spyOn(dapMod, 'closeAllDapSessions').mockImplementation(() => {
+        order.push('closeDap');
+      });
+      killAllRunSessions.mockImplementationOnce(async () => {
+        order.push('killAllRunSessions:start');
+        await new Promise((r) => setTimeout(r, 20));
+        order.push('killAllRunSessions:end');
+      });
+      try {
+        const server = new GodotServer('/fake/ops.gd');
+        server.stateStore = {
+          flush: vi.fn(async () => { order.push('stateStore.flush'); }),
+          destroy: vi.fn(() => { order.push('stateStore.destroy'); }),
+        };
+        server.webGuiServer = {
+          stop: vi.fn(async () => {
+            order.push('webGui.stop');
+            await new Promise((r) => setTimeout(r, 15));
+          }),
+        };
+        await server.close();
+        expect(order.indexOf('closeDap')).toBeLessThan(order.indexOf('webGui.stop'));
+        expect(order.indexOf('stateStore.flush')).toBeLessThan(order.indexOf('webGui.stop'));
+        expect(order.indexOf('stateStore.destroy')).toBeLessThan(order.indexOf('killAllRunSessions:start'));
+      } finally {
+        dapSpy.mockRestore();
+      }
+    });
   });
 
   // ── Editor reconnect fallback (I-04) ───────────────────────────────────────
