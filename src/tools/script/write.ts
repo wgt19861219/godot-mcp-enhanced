@@ -1,12 +1,12 @@
 // script 工具 write_script action 实现。
 // 拆分来源：src/tools/script.ts（2026-09-20 可维护性批7，case→文件机械搬迁）。
 
-import { existsSync, writeFileSync } from 'fs';
+import { existsSync } from 'fs';
 import type { ToolContext, ToolResult } from '../../types.js';
 import { textResult } from '../../types.js';
 import { requireProjectPath } from '../../core/args-validation.js';
 import { resolveWithinRoot, normalizeUserProjectPath } from '../../core/path-utils.js';
-import { ensureDir } from '../../core/fs-atomic.js';
+import { ensureDir, writeFileAtomic } from '../../core/fs-atomic.js';
 import { lintGDScript, formatLintResults } from '../gdscript-lint.js';
 import { getTemplateSuggestion } from '../code-templates.js';
 import { opsErrorResult } from '../shared.js';
@@ -35,7 +35,8 @@ export async function writeScript(args: Record<string, unknown>, ctx: ToolContex
   if (sandboxGuard) return sandboxGuard;
 
   ensureDir(sp);
-  writeFileSync(sp, content, 'utf-8');
+  writeFileAtomic(sp, content);
+  const bytesWritten = Buffer.byteLength(content, 'utf-8');
 
   // M6: 提取为 ensureClassNameImport(与 edit_script 共用,Imp-8 补齐 edit_script)。contentBefore=null 表示新文件。
   const importSection = await ensureClassNameImport(projectPath, sp, null, content, ctx);
@@ -61,5 +62,5 @@ export async function writeScript(args: Record<string, unknown>, ctx: ToolContex
       }
     }
   }
-  return textResult(`Script written to ${sp} (${content.split('\n').length} lines)${importSection}${lintSection}${templateHint}`);
+  return textResult(`Script written to ${sp} (${content.split('\n').length} lines, ${bytesWritten} bytes)${importSection}${lintSection}${templateHint}`);
 }

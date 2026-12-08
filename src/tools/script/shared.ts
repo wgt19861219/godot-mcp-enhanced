@@ -59,6 +59,19 @@ export function scanScriptSandboxOrThrow(content: string, filePath: string): Too
  *  needsImport 检测 → execute_gdscript 不 warm → 后续 "Identifier not declared"。
  *  write_script 传 contentBefore=null(新文件,after 有 class_name 即触发);
  *  edit_script 传 rawFile(编辑前),仅 class_name 变化才触发(避免每次 edit 都 30s import)。 */
+/** 默认 15s：留足余量防叠加 confirm 往返撞上宿主客户端 30s 硬超时（2026-11-25 反馈）。 */
+export const DEFAULT_CLASS_CACHE_IMPORT_TIMEOUT_MS = 15_000;
+
+function resolveClassCacheImportTimeoutMs(): number {
+  const raw = process.env.GODOT_MCP_CLASS_CACHE_IMPORT_TIMEOUT_MS;
+  if (!raw) return DEFAULT_CLASS_CACHE_IMPORT_TIMEOUT_MS;
+  const parsed = Number.parseInt(raw, 10);
+  if (!Number.isFinite(parsed) || parsed < 1_000 || parsed > 120_000) {
+    return DEFAULT_CLASS_CACHE_IMPORT_TIMEOUT_MS;
+  }
+  return parsed;
+}
+
 export async function ensureClassNameImport(
   projectPath: string, filePath: string, contentBefore: string | null, contentAfter: string, ctx: ToolContext,
 ): Promise<string> {
@@ -70,13 +83,13 @@ export async function ensureClassNameImport(
   if (before === after) return '';  // class_name 未变化
   try {
     const godot = await ctx.findGodot();
-    const integrity = await runImport(projectPath, godot, 30_000);
+    const integrity = await runImport(projectPath, godot, resolveClassCacheImportTimeoutMs());
     let msg = `\n\n⚠️ 检测到 class_name '${after}'，已自动 --import 重建 .godot/global_script_class_cache。后续 execute_gdscript / F5 可直接引用。`;
     // 能力 D：导入后 .import 完整性异常上浮到工具输出（自动 warmup 链的用户可见口）
     const integrityText = formatImportIntegrity(integrity);
     if (integrityText) msg += `\n\n${integrityText}`;
     return msg;
   } catch (err) {
-    return `\n\n⚠️ 检测到 class_name '${after}' 但自动 --import 失败: ${err instanceof Error ? err.message : String(err)}。需手动 \`godot --headless --import --path <project>\` 重建 cache，否则后续可能 "Identifier not declared"。`;
+    return `\n\n⚠️ 检测到 class_name '${after}' 但自动 --import 失败（脚本文件本身已落盘，无需重写）: ${err instanceof Error ? err.message : String(err)}。需手动 \`godot --headless --import --path <project>\` 重建 cache，否则后续可能 "Identifier not declared"。`;
   }
 }

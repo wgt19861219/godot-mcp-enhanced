@@ -39,10 +39,11 @@ describe('write_script class_name import (M6)', () => {
     }, ctx);
 
     expect(runImport).toHaveBeenCalledTimes(1);
-    expect(runImport).toHaveBeenCalledWith(tmpDir, '/fake/godot', 30_000);
+    expect(runImport).toHaveBeenCalledWith(tmpDir, '/fake/godot', 15_000);
     const text = res.content[0].text;
     expect(text).toContain("class_name 'PlayerData'");
     expect(text).toContain('--import');
+    expect(text).toMatch(/\(\d+ lines, \d+ bytes\)/);
   });
 
   it('does not trigger runImport when .gd has no class_name', async () => {
@@ -93,7 +94,29 @@ describe('write_script class_name import (M6)', () => {
     expect(res.isError).toBeFalsy();
     const text = res.content[0].text;
     expect(text).toContain('自动 --import 失败');
+    expect(text).toContain('脚本文件本身已落盘');
     expect(text).toContain('手动');
+  });
+
+  it('respects GODOT_MCP_CLASS_CACHE_IMPORT_TIMEOUT_MS env override', async () => {
+    const { handleTool } = await import('../src/tools/script.js');
+    const { runImport } = await import('../src/tools/import-check.js');
+    runImport.mockClear();
+    const prev = process.env.GODOT_MCP_CLASS_CACHE_IMPORT_TIMEOUT_MS;
+    process.env.GODOT_MCP_CLASS_CACHE_IMPORT_TIMEOUT_MS = '8000';
+    try {
+      const ctx = { findGodot: async () => '/fake/godot' };
+      await handleTool('script', {
+        action: 'write_script',
+        project_path: tmpDir,
+        script_path: 'autoload/custom_to.gd',
+        content: 'class_name CustomTo\nextends RefCounted\n',
+      }, ctx);
+      expect(runImport).toHaveBeenCalledWith(tmpDir, '/fake/godot', 8_000);
+    } finally {
+      if (prev === undefined) delete process.env.GODOT_MCP_CLASS_CACHE_IMPORT_TIMEOUT_MS;
+      else process.env.GODOT_MCP_CLASS_CACHE_IMPORT_TIMEOUT_MS = prev;
+    }
   });
 });
 
@@ -131,7 +154,7 @@ describe('edit_script class_name import (Imp-8, Q-3)', () => {
     }, makeCtx());
 
     expect(runImport).toHaveBeenCalledTimes(1);
-    expect(runImport).toHaveBeenCalledWith(tmpDir, '/fake/godot', 30_000);
+    expect(runImport).toHaveBeenCalledWith(tmpDir, '/fake/godot', 15_000);
   });
 
   it('调用点2 search_and_replace occurrence=N(单次): 新增 class_name 触发 import', async () => {
