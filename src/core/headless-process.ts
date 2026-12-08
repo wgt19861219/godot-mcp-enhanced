@@ -27,7 +27,7 @@ export function runHeadlessCollector(
   return new Promise((resolve, reject) => {
     let proc: ChildProcess;
     try {
-      proc = spawn(binPath, args, { stdio: ['ignore', 'pipe', 'pipe'], env: buildSafeEnv() });
+      proc = spawn(binPath, args, { stdio: ['ignore', 'pipe', 'pipe'], env: buildSafeEnv({ defaultTestMode: true }) });
     } catch (err) {
       // 终审 I-1: spawn 同步抛——error/close handler 均未注册,主动归还租约再 reject
       // (错误文本与异步 error 路径同款 "failed to spawn" 前缀,消费方断言兼容)

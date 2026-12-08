@@ -942,7 +942,7 @@ export async function executeGdscript(
     // throw 自动转 reject,无 close/error 事件兜底)。
     let proc;
     try {
-      proc = spawn(godotPath, godotArgs, { stdio: ['pipe', 'pipe', 'pipe'], env: buildSafeEnv() });
+      proc = spawn(godotPath, godotArgs, { stdio: ['pipe', 'pipe', 'pipe'], env: buildSafeEnv({ defaultTestMode: true }) });
     } catch (spawnThrow) {
       releaseLease(leaseId); releaseShortRunningSlot(); retryRm(sessionDir).catch(() => {});
       throw spawnThrow;

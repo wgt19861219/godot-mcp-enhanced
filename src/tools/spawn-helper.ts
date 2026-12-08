@@ -41,7 +41,9 @@ export function spawnGodot(
     spawnKind = 'headless',
   } = opts ?? {};
 
-  const env = buildSafeEnv();
+  // 2026-11-25 反馈: headless 工具进程默认注入 GODOT_TEST_MODE=1（外部设 0/false 可关），
+  // 防 scene/validate 等带项目 autoload 启动的进程误触发登录首存写真实 user:// 存档
+  const env = buildSafeEnv({ defaultTestMode: true });
 
   const admit = acquireLease(spawnKind, projectPathFromArgs(args));
   if ('denial' in admit) {

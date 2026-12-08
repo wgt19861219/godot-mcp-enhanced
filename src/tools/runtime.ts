@@ -554,7 +554,7 @@ function runGutProcess(
     const leaseId = admit.lease.id;
     let proc: ChildProcess;
     try {
-      proc = spawn(godot, args, { stdio: ['pipe', 'pipe', 'pipe'], env: buildSafeEnv() });
+      proc = spawn(godot, args, { stdio: ['pipe', 'pipe', 'pipe'], env: buildSafeEnv({ defaultTestMode: true }) });
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err);
       releaseLease(leaseId);

@@ -95,7 +95,7 @@ function runScreenshot(
     try {
       proc = spawn(godotPath, args, {
         stdio: ['pipe', 'pipe', 'pipe'],
-        env: buildSafeEnv(),
+        env: buildSafeEnv({ defaultTestMode: true }),
       });
     } catch (err) {
       // 终审 I-1: spawn 同步抛——error/close handler 均未注册,主动归还租约;

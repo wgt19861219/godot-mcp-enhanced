@@ -321,6 +321,42 @@ describe('buildSafeEnv', () => {
       }
     }
   });
+
+  // 2026-11-25 反馈批: headless 工具进程默认注入 GODOT_TEST_MODE=1（防误写玩家真实 user:// 存档）
+  it('injects GODOT_TEST_MODE=1 when defaultTestMode=true and unset', () => {
+    const original = process.env.GODOT_TEST_MODE;
+    delete process.env.GODOT_TEST_MODE;
+    try {
+      const env = buildSafeEnv({ defaultTestMode: true });
+      expect(env.GODOT_TEST_MODE).toBe('1');
+    } finally {
+      if (original !== undefined) process.env.GODOT_TEST_MODE = original;
+    }
+  });
+
+  it('strips GODOT_TEST_MODE when defaultTestMode=true and caller explicitly sets 0 or false', () => {
+    const original = process.env.GODOT_TEST_MODE;
+    try {
+      process.env.GODOT_TEST_MODE = '0';
+      expect(buildSafeEnv({ defaultTestMode: true })).not.toHaveProperty('GODOT_TEST_MODE');
+      process.env.GODOT_TEST_MODE = 'false';
+      expect(buildSafeEnv({ defaultTestMode: true })).not.toHaveProperty('GODOT_TEST_MODE');
+    } finally {
+      if (original === undefined) delete process.env.GODOT_TEST_MODE;
+      else process.env.GODOT_TEST_MODE = original;
+    }
+  });
+
+  it('preserves custom non-empty GODOT_TEST_MODE when defaultTestMode=true', () => {
+    const original = process.env.GODOT_TEST_MODE;
+    process.env.GODOT_TEST_MODE = 'ci_custom';
+    try {
+      expect(buildSafeEnv({ defaultTestMode: true }).GODOT_TEST_MODE).toBe('ci_custom');
+    } finally {
+      if (original === undefined) delete process.env.GODOT_TEST_MODE;
+      else process.env.GODOT_TEST_MODE = original;
+    }
+  });
 });
 
 // ─── parseMcpMarkers (extended edge cases) ────────────────────────────────────

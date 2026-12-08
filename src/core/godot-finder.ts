@@ -559,12 +559,21 @@ async function findViaScoop(): Promise<string | null> {
  *
  * D6 (2026-11-12 反馈批次): GODOT_TEST_MODE exact-match passthrough — 游戏测试代码读它
  * 切换测试存档/环境(2026-09-19 反馈:测试直写真实存档的数据风险,根因是 spawn 边界剥掉
- * 该 env,游戏测试无从区分测试/生产)。透传非注入:调用方 shell 设了才传,MCP 不注入默认值
- * (保持项目中立——非 Godot 测试项目不受影响)。
+ * 该 env,游戏测试无从区分测试/生产)。
+ * 2026-11-25 反馈批修复: 新增可选参数 defaultTestMode——仅 headless 工具进程
+ * (spawnGodot / executeGdscript / runHeadlessCollector / runGutProcess / screenshot)
+ * 开启,外部未设时默认注入 GODOT_TEST_MODE='1',防止 scene/validate 等带项目 autoload
+ * 启动的 headless 进程误触发登录首存改写玩家真实 user:// 存档;外部显式设 '0'/'false'
+ * 时不传该键(项目侧通常按非空判定);run_project / launch_editor 不传此选项(保持透传)。
  */
 const ENV_EXACT_PASSTHROUGH = ['GODOT_TEST_MODE'];
 
-export function buildSafeEnv(): NodeJS.ProcessEnv {
+export interface BuildSafeEnvOptions {
+  /** 为 headless 工具进程默认注入 GODOT_TEST_MODE='1'（外部显式设 '0'/'false' 时关闭） */
+  defaultTestMode?: boolean;
+}
+
+export function buildSafeEnv(options?: BuildSafeEnvOptions): NodeJS.ProcessEnv {
   const godotMcpEnv: NodeJS.ProcessEnv = {};
   for (const [key, value] of Object.entries(process.env)) {
     const passthrough = key.startsWith('GODOT_MCP_BRIDGE_')
@@ -572,6 +581,14 @@ export function buildSafeEnv(): NodeJS.ProcessEnv {
       || ENV_EXACT_PASSTHROUGH.includes(key);
     if (passthrough && value !== undefined) {
       godotMcpEnv[key] = value;
+    }
+  }
+  if (options?.defaultTestMode) {
+    const raw = process.env.GODOT_TEST_MODE;
+    if (raw === undefined || raw.trim() === '') {
+      godotMcpEnv.GODOT_TEST_MODE = '1';
+    } else if (/^(0|false)$/i.test(raw.trim())) {
+      delete godotMcpEnv.GODOT_TEST_MODE;
     }
   }
   return {
