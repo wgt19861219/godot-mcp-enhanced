@@ -1,7 +1,7 @@
 name: Release
 
-# tag v* 触发 + 手动 dispatch（PR-1 只做 GitHub Release：addon zip + SHA256 sidecar）。
-# npm publish（PR-2）与 RSA 签名（PR-3）不在本 workflow。
+# tag v* 触发 + 手动 dispatch（GitHub Release：addon zip + SHA256 sidecar + keyless SLSA build provenance）。
+# npm publish（PR-2）与离线 RSA 签名（PR-3）不在本 workflow。
 on:
   push:
     tags:
@@ -9,7 +9,9 @@ on:
   workflow_dispatch:
 
 permissions:
-  contents: write  # softprops/action-gh-release 创建 release 需写权限
+  contents: write      # softprops/action-gh-release 创建 release 需写权限
+  id-token: write      # actions/attest 签发 OIDC token 申请 Sigstore 短周期签名证书
+  attestations: write  # actions/attest 上传 SLSA build provenance 至 GitHub Attestations API
 
 jobs:
   release:
@@ -71,6 +73,14 @@ jobs:
           sha256sum godot-mcp-enhanced-addon.zip > godot-mcp-enhanced-addon.zip.sha256
           echo "--- sha256 sidecar ---"
           cat godot-mcp-enhanced-addon.zip.sha256
+
+      - name: Generate build provenance attestation (SLSA keyless)
+        # 无密钥供应链构建证明（in-toto / SLSA v1.0，Sigstore OIDC 短周期证书，零长期密钥保管成本）。
+        # actions/attest v4 起取代旧包装 actions/attest-build-provenance；不传 sbom/predicate 即默认产出 SLSA build provenance。
+        # 验签：gh attestation verify godot-mcp-enhanced-addon.zip --repo wgt19861219/godot-mcp-enhanced
+        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2  # L-28: SHA 固定(tag 重指不可变)
+        with:
+          subject-path: godot-mcp-enhanced-addon.zip
 
       - name: Create GitHub Release
         uses: softprops/action-gh-release@3bb12739c298aeb8a4eeaf626c5b8d85266b0e65 # v2  # L-28: SHA 固定(tag 重指不可变)

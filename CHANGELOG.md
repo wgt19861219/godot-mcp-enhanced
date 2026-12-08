@@ -16,6 +16,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - **fix(security): 两处用户项目目录 `git` 只读调用统一加固(2026-12-08, P1-2)**:新增 `src/core/git-safe.ts` 共享命令行级 `-c` 安全覆盖参数(`core.fsmonitor=false`、`core.hooksPath` 指向空设备、`core.pager=cat`、`submodule.recurse=false`、`status.submoduleSummary=false`、`core.untrackedCache=false`),接入 `src/tools/import-integrity.ts`(顺手补 `windowsHide: true`)与 `src/web-gui/kb-api.ts`,防止不可信 `.git/config` 在只读探测中执行外部程序。
 - **feat(core): `manage_tools discover` 输出透出工具行为提示(2026-12-08, P1-3)**:每条发现结果新增 `access`('read-only'|'modifies'|'destructive')与 `annotations`({readOnly, destructive, idempotent}),数据直接取自 `module-loader` 已注入的 MCP `ToolAnnotations`,零新增依赖。
 - **fix(core): `GodotServer.close()` 毫秒级本地清理前置以适配 Windows 300ms stdio 退出宽限(2026-12-08, P1-4)**:将定时器停止、watchdog/idle 停机、DAP/profiler 句柄关闭、`uninstallAllOverrides`、`stateStore.flush/destroy` 与 `agentCtx.destroy` 全部前置到耗时异步收尾(`cancelAndAwaitWorkingRun` / `webGuiServer.stop` / `killAllRunSessions`)之前,降低 Windows 关闭 stdin 后 300ms 强杀进程树时的本地状态残留风险。
+- **ci(release): 接入无密钥 SLSA build provenance 构建证明(2026-12-08, P2-1)**:`.github/workflows/release.yml` 补充 `id-token: write` 与 `attestations: write` 最小必要权限,在创建 GitHub Release 前调用 SHA 固定的 `actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6`(v4.2.2)为 `godot-mcp-enhanced-addon.zip` 生成 Sigstore OIDC 无密钥构建证明(可通过 `gh attestation verify` 验签),并同步 `docs/THREAT_MODEL.md` §2.11 声明验签方式与信任边界。
 
 ## [0.41.3] - 2026-12-01
 

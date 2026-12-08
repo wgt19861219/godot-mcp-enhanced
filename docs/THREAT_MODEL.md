@@ -118,6 +118,13 @@ MCP client ──stdio──▶ enhanced server ──127.0.0.1:WS──▶ edit
 - **机制**:`src/capability/schema.ts:11`(SecurityLevel = danger-api/guarded/safe)、`:65-69`(classifySecurityLevel)。产物 `docs/capability-matrix.{json,md}`。
 - **判定**:**纯审计报告维度**。grep 全仓 `securityLevel` 仅在 `src/capability/`,**运行时调度完全不读**(dispatcher/guard/middleware)。运行时门控由 `guard.ts:requiresConfirmation` 读 `ToolMeta.actionRisks`(独立维度)。作用:驱动 L2 安全回归测试 + diff-matrix 监控降级。
 
+### 2.11 Release 产物构建证明(keyless SLSA Provenance,2026-12-08)
+
+- **机制**:`.github/workflows/release.yml` 在打包校验 `godot-mcp-enhanced-addon.zip` 与生成 `.sha256` sidecar 之后、创建 GitHub Release 之前,调用 SHA 固定的 `actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6`(v4.2.2,权限最小化为 `id-token: write` + `attestations: write`),经 Sigstore OIDC 短周期证书产出 SLSA v1.0 / in-toto 构建证明并绑定当前仓库与构建 commit。
+- **验签方式**:下载 `godot-mcp-enhanced-addon.zip` 后执行 `gh attestation verify godot-mcp-enhanced-addon.zip --repo wgt19861219/godot-mcp-enhanced`。
+- **判定**:**分发完整性与来源可验证层**(零长期私钥保管风险)。
+- **已知限制**:① 信任根为 GitHub Actions OIDC 与公共 Sigstore 实例,不防仓库维护者账号或 workflow 文件本身被攻陷后的合法签发;② 仅覆盖 GitHub Release 发布的 `godot-mcp-enhanced-addon.zip`,暂未覆盖手动发布的 npm tarball(npm publish 不在该 workflow 内)。
+
 ---
 
 ## 3. 已知威胁与缓解(Threat Catalog)
@@ -177,4 +184,4 @@ MCP client ──stdio──▶ enhanced server ──127.0.0.1:WS──▶ edit
 |---|---|
 | 2026-08-13 | 初版(G8 速赢批),10 层防护实测声明 + 诚实限制。纠正附录 C「game bridge 无鉴权」误判(实测有完整鉴权)。 |
 | 2026-09-19 | 批6(批5审查挂账 N-d/N-e 处置):新增 T9(web-gui 越权侦察留痕)与诚实边界第 8 条;bridge 端口解析新增显式覆盖入口 `GODOT_MCP_BRIDGE_PORT_OVERRIDE`(`bridge-client.ts:134`,测试注入先例对齐 REGISTRY_DIR,发现类信息不涉安全边界)。 |
-| 2026-12-08 | 同步 §2.6 / §2.7:补记 editor 与 bridge 通道的 challenge-response 握手、明文降级前 OS 端口监听进程属主核验(`src/core/port-listener-owner.ts`,Windows `TCP`+`TCPv6` 合并与 PID=0 拒、Linux `ss` 按行严检、fail-closed `PEER_UNVERIFIED`)以及同用户残余面与 `REQUIRE_CR_AUTH` 硬锁开关。 |
+| 2026-12-08 | 同步 §2.6 / §2.7:补记 editor 与 bridge 通道的 challenge-response 握手、明文降级前 OS 端口监听进程属主核验(`src/core/port-listener-owner.ts`,Windows `TCP`+`TCPv6` 合并与 PID=0 拒、Linux `ss` 按行严检、fail-closed `PEER_UNVERIFIED`)以及同用户残余面与 `REQUIRE_CR_AUTH` 硬锁开关;新增 §2.11 记录 `release.yml` 接入无密钥 SLSA build provenance(`actions/attest@v4.2.2`)的验签方式与信任边界。 |
