@@ -19,21 +19,27 @@ import { BLOCKED_PROPS } from '../core/shared/blocked-props.js';
 // ── Resource add helpers ─────────────────────────────────────────────────────
 
 /**
- * Increment load_steps in [gd_scene] header by 1.
- * If no load_steps attribute exists, adds load_steps=2.
+ * Sync load_steps in [gd_scene] header to match actual resource count
+ * (ext_resource + sub_resource + 1).
+ * - Adding a plain [node] without new resources does NOT increment load_steps.
+ * - If header has no load_steps attribute, leaves header untouched (valid in Godot 4;
+ *   avoids writing a bogus load_steps=2 when the scene already has N resources).
+ * - If header already has malformed load_steps<=0, repairs it to resourceCount + 1 (>=1).
  */
-function incrementLoadSteps(lines: string[]): void {
+function syncLoadSteps(lines: string[]): void {
+  let resourceCount = 0;
+  for (const line of lines) {
+    const trimmed = line.trimStart();
+    if (trimmed.startsWith('[ext_resource ') || trimmed.startsWith('[sub_resource ')) {
+      resourceCount++;
+    }
+  }
+  const expected = resourceCount + 1;
   for (let i = 0; i < lines.length; i++) {
     const trimmed = lines[i]!.trim();
     if (!trimmed.startsWith('[gd_scene')) continue;
     if (trimmed.includes('load_steps=')) {
-      lines[i] = lines[i]!.replace(/load_steps=-?\d+/, (m) => {
-        const n = parseInt(m.split('=')[1]!);
-        return `load_steps=${Math.max(1, n) + 1}`;  // 阶段1b: clamp <=0 到 1(Godot load_steps 须>=1)再 +1
-      });
-    } else {
-      // Insert load_steps=2 before the closing bracket
-      lines[i] = lines[i]!.replace(']', ' load_steps=2]');
+      lines[i] = lines[i]!.replace(/load_steps=-?\d+/, `load_steps=${expected}`);
     }
     return;
   }
@@ -368,8 +374,8 @@ function _addNodeInner(
   nodeLines.unshift(''); // blank line before the new node
   lines.splice(insertAfter + 1, 0, ...nodeLines);
 
-  // 8. Update load_steps (+1)
-  incrementLoadSteps(lines);
+  // 8. Sync load_steps with actual resource count (adding a plain [node] does not add resources)
+  syncLoadSteps(lines);
 
   return {
     success: true,

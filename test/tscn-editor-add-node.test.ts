@@ -82,8 +82,8 @@ describe('addNode', () => {
     expect(result.scene).toContain('[node name="Enemy" type="CharacterBody2D" parent="."]');
     // Should preserve original content
     expect(result.scene).toContain('[node name="Root" type="Node2D"]');
-    // Should increment load_steps
-    expect(result.scene).toContain('load_steps=3');
+    // Adding a plain node without new resources must NOT inflate load_steps (1 ext_resource + 1 = 2)
+    expect(result.scene).toContain('load_steps=2');
   });
 
   it('adds a nested child AFTER last descendant (verify position in output)', () => {
@@ -253,27 +253,52 @@ describe('addNode', () => {
     expect(animIdx).toBeLessThan(healthIdx);
   });
 
-  it('increments load_steps when adding node', () => {
+  it('preserves accurate load_steps when adding a plain node (no new resources)', () => {
     const result = addNode(SIMPLE_SCENE, {
       parent: '.',
       name: 'NewChild',
       type: 'Node2D',
     });
 
-    expect(result.scene).toContain('load_steps=3');
+    // SIMPLE_SCENE has 1 ext_resource → load_steps = 1 + 1 = 2 (not 3)
+    expect(result.scene).toContain('load_steps=2');
   });
 
-  it('阶段1b: clamps load_steps=0 to >=2 when adding node', () => {
+  it('2026-11-25 反馈: keeps multi-resource load_steps unchanged and does not inject bogus load_steps=2 when omitted', () => {
+    const multiResScene = [
+      '[gd_scene load_steps=6 format=3]',
+      '[ext_resource type="Script" path="res://a.gd" id="1"]',
+      '[ext_resource type="Texture2D" path="res://b.png" id="2"]',
+      '[ext_resource type="Texture2D" path="res://c.png" id="3"]',
+      '[sub_resource type="StyleBoxFlat" id="StyleBoxFlat_1"]',
+      '[sub_resource type="StyleBoxFlat" id="StyleBoxFlat_2"]',
+      '[node name="Root" type="Control"]',
+    ].join('\n');
+    const r1 = addNode(multiResScene, { parent: '.', name: 'Label1', type: 'Label' });
+    expect(r1.scene).toContain('load_steps=6');
+
+    const noLoadStepsScene = [
+      '[gd_scene format=3]',
+      '[ext_resource type="Texture2D" path="res://a.png" id="1"]',
+      '[ext_resource type="Texture2D" path="res://b.png" id="2"]',
+      '[node name="Root" type="Control"]',
+    ].join('\n');
+    const r2 = addNode(noLoadStepsScene, { parent: '.', name: 'Label1', type: 'Label' });
+    expect(r2.scene?.split('\n')[0]).toBe('[gd_scene format=3]');
+    expect(r2.scene).not.toContain('load_steps=2');
+  });
+
+  it('阶段1b: repairs malformed load_steps=0 to actual resourceCount+1 (>=1)', () => {
     const scene = '[gd_scene load_steps=0 format=3]\n[node name="Root" type="Node"]';
     const result = addNode(scene, { parent: '.', name: 'NewChild', type: 'Node2D' });
-    expect(result.scene).toContain('load_steps=2');  // 0→1 clamp +1
+    expect(result.scene).toContain('load_steps=1');
     expect(result.scene).not.toMatch(/load_steps=0\b/);
   });
 
-  it('阶段1b: handles negative load_steps=-1 (regex -? match, no residue)', () => {
+  it('阶段1b: repairs negative load_steps=-1 (regex -? match, no residue)', () => {
     const scene = '[gd_scene load_steps=-1 format=3]\n[node name="Root" type="Node"]';
     const result = addNode(scene, { parent: '.', name: 'NewChild', type: 'Node2D' });
-    expect(result.scene).toContain('load_steps=2');  // -1→1 clamp +1
+    expect(result.scene).toContain('load_steps=1');
     expect(result.scene).not.toContain('load_steps=-');  // 负号不残留
   });
 

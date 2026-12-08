@@ -699,6 +699,11 @@ func remove_node(params):
 		cleanup_and_quit([scene_root], 1)
 		return
 	var node = scene_root.get_node_or_null(node_path)
+	if node == null and node_path.find("#") != -1:
+		# 兼容历史规则文档曾写过的 "父名#子名" 写法（2026-11-25 反馈）
+		var legacy_path = _normalize_scene_node_path(node_path.replace("#", "/"), scene_root)
+		if legacy_path != "" and legacy_path != "." and legacy_path != scene_root.name:
+			node = scene_root.get_node_or_null(legacy_path)
 	if node == null:
 		log_error("Node not found: " + params.node_path)
 		cleanup_and_quit([scene_root], 1)
