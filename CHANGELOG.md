@@ -6,6 +6,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+- **fix(instructions): MCP 服务端指令订正「3D 不受影响」的错误结论(2026-12-17, agent 指令文本审计 Phase 2)**:`src/instructions.md`「五大致命陷阱」第 3 条原写 headless 截图空白「3D 不受影响」,与 `godot-mcp-core.md` 规则的「3D 同样受影响,非仅 2D」相反——headless 用 RendererDummy 无渲染后端,2D CanvasItem 与 3D mesh 都不渲染像素。改为「3D 同样受影响(非仅 2D)」。仅文案订正,不改工具行为,不涉及规则模板。
 - (计划中) memory-guard 二期遗留:多 server 租约读-改-写互斥(Task 1 终审 deferred M-3)、树杀异步吞错→失败路径归因虚报+进程失管收口(终审 T3-M-2,triage #9——killPidTree promise 化+杀后验证;杀前探活收窗+60s orphan 扫描双兜底已在一期)、blender 档位扩展(Task 4 终审裁定留档)。
 - (已收口) 驱逐豁免 env `GODOT_MCP_WATCHDOG_EXEMPT` **三期已实现**(原二期 spec §L2 设计层 deferred 项)——Task 1 候选过滤(commit 0eec3f20)+ Task 2 可见性四件(见 [0.40.0]),移出遗留清单。
 - (已收口) 杀事件入 JSONL 审计通道 **四期已实现**(原二期 Task 3 终审 deferred M-3 / T3-M-3)——三类杀事件(budget_kill/evict/evict_exhausted)写 `~/.godot-mcp/machine-audit.jsonl` 并与采样通道双落(commit b7b466e4,见 [0.41.0]),移出遗留清单。
