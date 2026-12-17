@@ -60,7 +60,7 @@
 - **疑似机理**：用例起一个 `GODOT_MCP_BRIDGE_DISABLE=1` 的游戏进程后，全局探测 9081 端口 8 秒并断言无人监听，前提是「窗口内只可能有本实例」。本地全量并发时，别的 e2e 文件也在起带 bridge 的游戏（默认随机起点落在 9081–9090 窗），任一个恰好占住 9081 就会误报。未直接观测到占用者，属推断。**佐证**：失败那次用例只跑了 450ms 就判定 9081 可达（单跑时 B1 先后起两个实例、等到各自监听共约 1.7 秒），提示探测一开始端口就已被别的进程占着，不是本实例自己起的监听
 - **处置倾向**：把断言收窄到本实例——stdout 无 `Listening on`（用例后半已有这条）+ 按 PID 核对该进程没有监听套接字，去掉全局端口探测。未动手
 - **附带发现（非 flaky，稳定残留）**：同文件 `afterAll` 先杀进程、紧接着 `rmSync` 夹具目录且吞错，进程未退干净时删除失败——每跑必留一个夹具目录在系统临时目录。2026-11-25 实测 `%TEMP%` 下 `b1b2-port-e2e-*` 共 74 个、17.7MB（11-22 起 45 个、11-23 17 个、11-24 6 个、11-25 6 个），即当天每个全量/单跑各留一个。修法：等进程退出后再删，并带重试
-- **复发记录**：2026-11-25 全量第三跑 1 次；2026-11-26 分支 `fix/confirm-dialog-yes-20261126` 的全量 3 次（同分支另两轮通过；前两次失败后单跑均 2 passed，单跑时 9081 无监听、无残留 Godot 进程；同顶点按 CI 并发口径的全量通过）；2026-11-27 分支 `chore/release-0.41.2-20261127`（master `92d6c287` 加版本号，代码未变）按 CI 并发口径的全量 1 次——9ms 即判 9081 可达，跑前 9081 无监听，跑完无残留监听与 Godot 进程，占用者未直接观测到；单跑 2 passed；同内容第二轮全量通过（538 文件 / 8331 例 passed、0 failed）；2026-12-08 分支 `fix/feedback-batch-20261125`（0.41.4 定版前）按 `--maxWorkers=2` 全量 1 次（2872ms 判 9081 可达，跑前跑后 9081 均空闲，其余 542 文件 / 8418 例全部通过；单跑 `test/e2e-bridge-port-linear-b1b2.test.ts` 2 passed）
+- **复发记录**：2026-11-25 全量第三跑 1 次；2026-11-26 分支 `fix/confirm-dialog-yes-20261126` 的全量 3 次（同分支另两轮通过；前两次失败后单跑均 2 passed，单跑时 9081 无监听、无残留 Godot 进程；同顶点按 CI 并发口径的全量通过）；2026-11-27 分支 `chore/release-0.41.2-20261127`（master `92d6c287` 加版本号，代码未变）按 CI 并发口径的全量 1 次——9ms 即判 9081 可达，跑前 9081 无监听，跑完无残留监听与 Godot 进程，占用者未直接观测到；单跑 2 passed；同内容第二轮全量通过（538 文件 / 8331 例 passed、0 failed）；2026-12-08 分支 `fix/feedback-batch-20261125`（0.41.4 定版前）按 `--maxWorkers=2` 全量 1 次（2872ms 判 9081 可达，跑前跑后 9081 均空闲，其余 542 文件 / 8418 例全部通过；单跑 `test/e2e-bridge-port-linear-b1b2.test.ts` 2 passed）；2026-12-17 分支 `chore/agent-instruction-text-phase2-20261217`（基点 `e464e203` 的工作区）不限 worker 的全量 2 次（分别 3193ms 与 371ms 判 9081 可达；跑前未查 9081，开跑时机器上无 Godot 进程；其余 542 文件 / 8418 例全部通过；失败后单跑 2 次均 2 passed。同一工作区的另两轮全量本文件通过，但各中了 FLAKY-008 一次）
 
 ## FLAKY-006 · dap「断点上限」用例 257 次串行请求共用默认超时，负载下超时（未修复）
 
@@ -81,3 +81,14 @@
 - **处置倾向**：先读这两个辅助函数的等待期限与余量；若确为固定期限，按 FLAKY-003 的先例给显式的超时预算或改用条件等待。未动手
 - **核查**：单跑 `npx vitest run test/gdscript-executor-audit-runtime.test.js`；全量复现时用 `grep -E "^ FAIL |AssertionError|^\s+Error:"` 抓现场——只匹配 `timed out` 会把 web-gui 测试的预期日志（`Import warmup timed out after 120000ms`）也带进来
 - **复发记录**：2026-11-26 不限 worker 的全量 1 次
+
+## FLAKY-008 · editor 启动握手在负载下超时，fallback 集成用例的「仍是 editor 模式」断言失败（未修复）
+
+- **首见**：2026-12-17（分支 `chore/agent-instruction-text-phase2-20261217` 的工作区，基点 `e464e203`，不限 worker 的全量；同一工作区其后两轮全量本文件通过，但各中了 FLAKY-005 一次）
+- **位置**：`test/editor-fallback-integration.test.js`，用例「degrades to headless when hm enters reconnecting via REQUEST_TIMEOUT (path B: half-open stall)」（断言在第 177 行）与「degrades to headless after real reconnect exhaustion (path A)」（第 137 行）。同一文件里同形态的两条，两轮各中一条
+- **现象**：`expected 'headless' to be 'editor'`，即 `await server.run()` 返回时连接模式已经降级；失败用例耗时 8.4–8.8 秒，所在文件整文件 25–35 秒；单跑本文件 3 次，每次 4 passed
+- **疑似机理**（读码可得，未做负载复现）：用例以 `connectionMode: 'editor'` 起真实 `GodotServer`，连本地 mock WebSocketServer（随机端口；密钥与 fs 已 mock）。连接与认证超时取 `EditorConnection` 的默认 10 秒，超时后走 `GodotServer.ts` 的 `onDegrade` 回调把模式改成 headless。失败用例的耗时就贴着这个超时，判断是机器高负载下握手来不及完成。**佐证**：两轮失败期间本机另有一个会话在跑别的仓库的全量门禁（Godot 测试进程 PID 持续变化）；机器空闲后的两轮全量里本文件通过。与端口冲突无关（`WebSocketServer({ port: 0 })`）
+- **与当次改动的关系**：该文件不读取当次改动的任何文件，当次也没有改 `src/` 下的代码
+- **处置倾向**：按 FLAKY-003 的先例给连接等待显式的超时预算，或改用条件等待；或把本文件挪进限并发的 e2e 项目。未动手
+- **核查**：单跑 `npx vitest run test/editor-fallback-integration.test.js`；超时常量 `grep -n "connectTimeout ??\|authTimeout ??" src/core/EditorConnection.ts`；降级回调 `grep -n "onDegrade" src/GodotServer.ts`
+- **复发记录**：2026-12-17 不限 worker 的全量 2 次（path B、path A 各 1 次；两轮其余 542 文件 / 8418 例通过；失败后单跑 3 次均 4 passed）

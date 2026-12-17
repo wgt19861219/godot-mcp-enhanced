@@ -11,7 +11,7 @@ import { Buffer } from 'node:buffer';
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const BRIDGE_GD = readFileSync(resolve(__dirname, '..', 'src', 'scripts', 'mcp_bridge.gd'), 'utf8');
 const WS_GD = readFileSync(resolve(__dirname, '..', 'addons', 'godot_mcp_server', 'websocket_server.gd'), 'utf8');
-const BRIDGE_RULES = readFileSync(resolve(__dirname, '..', '.claude', 'rules', 'godot-mcp-bridge.md'), 'utf8');
+const BRIDGE_RULES = readFileSync(resolve(__dirname, '..', 'docs', 'rules', 'godot-mcp-bridge.md'), 'utf8');
 const BUDGET_MJS = readFileSync(resolve(__dirname, '..', 'scripts', 'check-token-budget.mjs'), 'utf8');
 const MODULE_LOADER = readFileSync(resolve(__dirname, '..', 'src', 'module-loader.ts'), 'utf8');
 

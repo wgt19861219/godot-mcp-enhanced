@@ -98,7 +98,7 @@ describe('P1-4: 白名单分支接线契约', () => {
     expect(ts.includes('GDA_CALLABLE'), '工具描述').toBe(true);
     const rt = readFileSync('src/tools/rule-templates.ts', 'utf8');
     expect((rt.match(/GDA_CALLABLE/g) ?? []).length >= 2, 'rule-templates 工具表+陷阱条目').toBe(true);
-    const rules = readFileSync('.claude/rules/godot-mcp-bridge.md', 'utf8');
-    expect((rules.match(/GDA_CALLABLE/g) ?? []).length >= 2, '.claude/rules 独立副本同步').toBe(true);
+    const rules = readFileSync('docs/rules/godot-mcp-bridge.md', 'utf8');
+    expect((rules.match(/GDA_CALLABLE/g) ?? []).length >= 2, 'docs/rules 独立副本同步').toBe(true);
   });
 });

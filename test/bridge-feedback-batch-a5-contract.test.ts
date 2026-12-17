@@ -5,7 +5,7 @@
  *   事件坐引擎输入缓冲到下一帧才派发);timeline 逐帧注入(_inject_timeline_event)**不
  *   flush**(at_frame 帧对齐是有意延迟)。行为级 e2e 见 test/e2e-bridge-mouse-gui.test.ts
  *   A5 describe(GODOT_PATH 门控,Engine.max_fps=1 分帧定谳当帧派发)。
- * - 文档契约:rule-templates 模板 + .claude/rules 双副本「输入注入管线要点」含五要点
+ * - 文档契约:rule-templates 模板 + docs/rules 双副本「输入注入管线要点」含五要点
  *   关键词——①即时生效语义(flush 当帧派发/逻辑消费下一帧/查询前等 ≥1 帧/timeline 不
  *   flush)②坐标系=窗口像素 vs get_node_properties 逻辑坐标差窗口缩放倍数 ③headless
  *   CanvasLayer 拾取可能不达→结构直驱(EXTRA_METHODS/GDA_CALLABLE)④排查清单补 DPI/
@@ -63,7 +63,7 @@ describe('A5: 三处直接注入 parse 后紧跟 flush(延迟队列重放污染�
 
 describe('A5: 文档五要点契约(双副本「输入注入管线要点」)', () => {
   const tpl = DETAILED_RULE_TEMPLATES['godot-mcp-bridge.md'];
-  const rulesCopy = readFileSync('.claude/rules/godot-mcp-bridge.md', 'utf8');
+  const rulesCopy = readFileSync('docs/rules/godot-mcp-bridge.md', 'utf8');
 
   // 五要点关键词:每条须在模板与 rules 双副本同时出现(rules-sync 之外的关键词级锚定)
   const FIVE_POINTS: Array<{ label: string; keywords: string[] }> = [

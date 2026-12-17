@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // scripts/check-rules-content-sync.mjs
 // 2026-08-07 审查 P2 建立;2026-08-16 原型翻译层审查遗留③升级:
-// .claude/rules/godot-mcp-*.md 与 src/tools/rule-templates.ts 的 DETAILED_RULE_TEMPLATES
+// 规则副本 godot-mcp-*.md(位置见下方 rulesDirs)与 src/tools/rule-templates.ts 的 DETAILED_RULE_TEMPLATES
 // 是两份独立副本(非生成关系,见 rule-templates.ts 头注释),check-rules-version-bump.mjs
 // 只校验版本 bump 不校验内容——内容 drift 静默放过(2026-07-27 get_node_layout PR
 // 第三方审查才发现 B-1 BLOCKING drift 的根因)。本脚本机械归一化 diff 堵此盲区。
@@ -11,7 +11,7 @@
 //    差异)+压缩全部空白(diff 粒度退化)。现改为:CRLF→LF + 仅锚定版本行
 //    "godot-mcp-enhanced v0.17.0+"(文件侧)↔"godot-mcp-enhanced {{MCP_VERSION}}+"(模板侧)
 //    互抹(支持两段版本号如 v0.19),其余内容逐字比对。
-// 2. 双向对账:模板键↔.claude/rules/godot-mcp-*.md 文件名双向(旧版只查单向且 WARN 不计)。
+// 2. 双向对账:模板键↔规则副本文件名双向(旧版只查单向且 WARN 不计)。
 // 3. 差异定位改行级(旧版压缩后 char 定位难读)。
 //
 // 模式:
@@ -36,7 +36,12 @@ if (!existsSync(templatesPath)) {
 }
 const { DETAILED_RULE_TEMPLATES } = await import(pathToFileURL(templatesPath).href);
 
-const rulesDir = join(repoRoot, '.claude', 'rules');
+// 规则副本目录(2026-12-17 agent 指令文本审计 Phase 2 裁决 #1):core 仍留在 .claude/rules/
+// (Claude Code 每会话自动加载),其余 8 份移到 docs/rules/(按需读,不再常驻注入)。
+// 对账面 = 两个目录的并集;两目录出现同名文件也记为问题(靠前的会掩盖靠后的 drift)。
+const rulesDirs = [join(repoRoot, '.claude', 'rules'), join(repoRoot, 'docs', 'rules')];
+const RULE_FILE_RE = /^godot-mcp-[^/]*\.md$/;
+const RULE_DIRS_LABEL = '.claude/rules/、docs/rules/';
 
 /**
  * normalize:CRLF→LF + 版本行互抹。锚定 "> 适用于 godot-mcp-enhanced " 前缀(审查 N-4 收紧:
@@ -61,21 +66,23 @@ function lineDiff(a, b) {
 }
 
 const templateKeys = Object.keys(DETAILED_RULE_TEMPLATES);
-const ruleFiles = readdirSync(rulesDir).filter(f => /^godot-mcp-[^/]*\.md$/.test(f));
+const ruleFilesByDir = rulesDirs.map(d => (existsSync(d) ? readdirSync(d) : []).filter(f => RULE_FILE_RE.test(f)));
+const ruleFiles = ruleFilesByDir.flat();
 
 const problems = [];
 for (const filename of templateKeys) {
-  const rulesPath = join(rulesDir, filename);
-  if (!existsSync(rulesPath)) {
-    problems.push(`模板有而 .claude/rules/ 缺文件: ${filename}`);
+  const dir = rulesDirs.find((_, i) => ruleFilesByDir[i].includes(filename));
+  if (!dir) {
+    problems.push(`模板有而规则目录(${RULE_DIRS_LABEL})缺文件: ${filename}`);
     continue;
   }
   const a = normalize(DETAILED_RULE_TEMPLATES[filename]);
-  const b = normalize(readFileSync(rulesPath, 'utf8'));
+  const b = normalize(readFileSync(join(dir, filename), 'utf8'));
   if (a !== b) problems.push(`${filename} 内容不一致(归一化后): ${lineDiff(a, b)}`);
 }
-for (const f of ruleFiles) {
-  if (!templateKeys.includes(f)) problems.push(`.claude/rules/ 有而模板缺键: ${f}`);
+for (const [i, f] of ruleFiles.entries()) {
+  if (ruleFiles.indexOf(f) !== i) problems.push(`规则副本重名(${RULE_DIRS_LABEL}都有,靠前者会掩盖靠后者的 drift): ${f}`);
+  if (!templateKeys.includes(f)) problems.push(`规则目录(${RULE_DIRS_LABEL})有而模板缺键: ${f}`);
 }
 
 // ─── 第三层:事实对账(factual drift,2026-08-21 七维度审核 S-1)──────────────
@@ -145,5 +152,5 @@ if (problems.length > 0) {
   console.error('  修复：副本 drift 双向同步两处内容(AGENTS.md「独立副本同步约束」)；[factual] 条目对照代码事实改内容(不是同步,是内容错了)');
   if (process.env.STRICT === '1') process.exit(1);
 } else {
-  console.log(`[check-rules-content-sync] OK: ${templateKeys.length} 个模板与 .claude/rules/ 双向对账一致(归一化: 换行/版本行) + 事实对账通过(action 引用 ⊆ 运行时 enum;端口 ∈ GD 常量范围)`);
+  console.log(`[check-rules-content-sync] OK: ${templateKeys.length} 个模板与规则副本(${RULE_DIRS_LABEL})双向对账一致(归一化: 换行/版本行) + 事实对账通过(action 引用 ⊆ 运行时 enum;端口 ∈ GD 常量范围)`);
 }

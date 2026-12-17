@@ -36,8 +36,8 @@ describe('B1 反馈批次 B: TextureButton/ColorRect 白名单三方对齐', () 
     expect(tsItems).toContain('ColorRect');
   });
 
-  it('规则模板双副本同步 31 种清单(rule-templates.ts / .claude/rules/godot-mcp-ui.md)', () => {
-    for (const rel of ['src/tools/rule-templates.ts', '.claude/rules/godot-mcp-ui.md']) {
+  it('规则模板双副本同步 31 种清单(rule-templates.ts / docs/rules/godot-mcp-ui.md)', () => {
+    for (const rel of ['src/tools/rule-templates.ts', 'docs/rules/godot-mcp-ui.md']) {
       const content = read(rel);
       expect(content).toContain('TextureButton, ColorRect');
       expect(content).toContain('31 种');

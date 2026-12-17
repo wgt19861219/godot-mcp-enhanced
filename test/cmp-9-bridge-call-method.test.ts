@@ -105,12 +105,12 @@ describe('CMP-9-B: game-bridge.ts 文档更新', () => {
     const src = readFileSync('src/tools/game-bridge.ts', 'utf8');
     // 找 call_method 相关 params 描述段
     // P4-1 瘦身后 params 描述留紧凑指引(白名单+GDA_CALLABLE+预检-10 见规则),
-    // EXTRA_METHODS/undoable/did-you-mean 完整说明承接进 .claude/rules/godot-mcp-bridge.md
+    // EXTRA_METHODS/undoable/did-you-mean 完整说明承接进 docs/rules/godot-mcp-bridge.md
     const descIdx = src.indexOf('白名单+GDA_CALLABLE+预检-10 见规则');
     expect(descIdx, 'game-bridge.ts params 描述缺规则指引').toBeGreaterThan(-1);
     const slice = src.slice(Math.max(0, descIdx - 200), descIdx + 200);
     expect(slice.includes('call_method'), '缺 call_method 指引上下文').toBe(true);
-    const rules = readFileSync('.claude/rules/godot-mcp-bridge.md', 'utf8');
+    const rules = readFileSync('docs/rules/godot-mcp-bridge.md', 'utf8');
     expect(rules.includes('EXTRA_METHODS_BLOCKLIST'), '规则文档缺 BLOCKLIST 说明').toBe(true);
     expect(rules.includes('undoable'), '规则文档缺 undoable 说明').toBe(true);
     expect(rules.includes('did-you-mean'), '规则文档缺 did-you-mean 说明').toBe(true);

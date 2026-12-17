@@ -73,7 +73,7 @@ jobs:
         run: npm run check:modules-sync
       - name: Check command docs drift（CMP-16-C：GD param docs ↔ TS inputSchema 一致性）
         # 校验 GD get_command_docs 声明的参数与 TS inputSchema 一致（防文档/代码漂移）。
-        # 一期覆盖 debug + engine 工具组，其余标记一期豁免（映射表后续批次扩充）。
+        # 映射表已覆盖全部命令（脚本输出里「未映射」应为 0）。
         run: npm run check:command-docs-drift
       - name: Check GD duplicates（2026-10-01 审查 §11：DUPLICATE 安全函数副本对账）
         # editor 插件(websocket_server.gd) ↔ bridge 运行时(mcp_bridge.gd)的 4 对安全

@@ -1,43 +1,30 @@
-# Godot MCP Enhanced 项目配置
+完整规则见 `AGENTS.md`(不自动加载,按索引 Read)。
 
-## MCP 工具验证规则
+## 红线(详见「Non-Negotiables」)
 
-编辑 `.gd` 文件后，验证语法有两个层次：
-- `validate_scripts`（MCP 工具）：逐脚本 Godot `load()` 编译，能报真实 Parse Error（含块缩进）。不等于项目级完整编译：全新或从未导入的项目先导入一次，否则引用 `class_name` 的脚本会报错；返回 `incomplete: true` 表示校验器没跑完，不算通过。
-- `npm run check:gdscript`：项目级完整编译（整项目一起编译，**改 `addons/**/*.gd` 后必须跑**）。需 `GODOT_PATH`。
+1. 不打印 secret;缺 secret 停下问,不编造。
+2. 危险命令(删根、强推、格式化)先确认。
+3. 不手改生成物:`build/`、`docs/capability-matrix.*`、锁文件。
+4. 声明"完成"前必须说出验证方式。
+5. 不确定就停:跨子系统、删他人文件、外部 API、失败 2 次。
 
-使用 `edit_script` 时优先选择 `search_and_replace` 模式（CRLF 安全、行号偏移鲁棒）。
+## 验证(详见「完成前强制检查」)
 
-## 发版门禁
+- 声明完成前:`npm run lint` → `npm run build` → `npm test` 全绿。
+- 改 `.gd` 后:`validate_scripts`(`incomplete: true` 不算通过);动了 `addons/` 再跑 `check:gdscript`。
+- 发版前(须用户明确要求):`verify_delivery` 全绿。
 
-每次发版前必须运行 `verify_delivery`，确保场景树完整性 + 脚本健康 + 性能正常 + 自定义断言通过。
+## AGENTS.md 节级索引
 
-## MCP 子系统速查（详细指南见 .claude/rules/godot-mcp-*.md）
+- 任何改动 → 语言、行为准则、错误处理 / 失败时行为、Commit 规范
+- 改 `AGENTS.md` → 工具兼容性差异
+- 用 MCP 工具、写测试 → MCP 工具验证规则、开发命令、测试策略
+- 工具 / 分层 / 安全 → 架构约束、代码风格、项目概述
+- 规则副本、发版、plan 落地 → 完成前强制检查;收尾 → 完成前必登 memory
 
-| 子系统 | 入口工具 | 核心能力 | 前提 | rule 文件 |
-|--------|---------|---------|------|----------|
-| **模式选择** | — | Headless/Editor/Bridge 决策树 | — | core |
-| **引擎陷阱** | — | Godot 引擎行为知识（无错误提示的隐蔽陷阱，按工具分组） | — | engine-quirks |
-| Editor | launch_editor | 实时场景树同步、undo | 编辑器运行中 | editor |
-| Bridge | game_bridge_install | 查询/输入/写入/等待/监控/信号/UI发现 | 游戏运行中 | bridge |
-| UI 布局 | ui_build_layout | CSS Flexbox/Grid 翻译 | headless | ui |
-| 录制回放 | recording_start | 捕获→保存→回放 | Bridge 连接 | recording |
-| 粒子 | particles_create | GPU 粒子 + 6 种预设 | headless | core |
-| TileMap | tilemap_read | 读写/填充/复制/变换 | headless | core |
-| 动画 | animation | 播放/编辑/AnimationTree | headless | core |
-| 导航 | nav_create_region | Region/Agent/Link | headless | engine-quirks |
-| 材质 | material_read | 材质读写/着色器 | headless | engine-quirks |
-| 信号 | signal_connect | 连接/断开/发射/列出 | headless | core |
-| 音频 | audio_play | 播放/停止/参数/状态 | headless | core |
-| 工作流 | dev_loop | 执行→验证→截图一体化 | headless | core |
+## 规则按需索引(`docs/rules/godot-mcp-*.md`)
 
-> 注：particles/tilemap/animation/signal/audio 无专属 rule 文件（运行时工具，见 core.md「运行时 vs 持久化」段；GPU 粒子 headless 不渲染同 2D 截图空白限制）；material/navigation 陷阱见 engine-quirks.md；workflow 详见 core.md「dev_loop vs 单独工具」。editor/bridge/ui/recording 有专属 rule。
-
-## src 目录分组规则
-
-| 子系统形态 | 放置规则 |
-|-----------|---------|
-| 一个工具由 **≥2 个源文件**实现 | 建同名目录（如 `src/tscn/`、`src/tools/scene/`、`src/tools/ui/`、`src/tools/animation/`）|
-| **单文件**实现 | 平铺在父目录（如 `src/tools/script.ts`）|
-
-判定依据是"文件数 / 职责可分性"，**不是行数**。大文件（如 `script.ts` ~1000 行）只要单文件单职责就不拆。新增工具时：先单文件起步，需要拆分时再升级为目录。
+- `core` 已自动加载;其余 8 份按需读(`core.md` 说的 `.claude/rules/` 指用户项目)。
+- 改 `addons/`、`src/scripts/` 下的 `.gd` 前:读 editor 与 engine-quirks「版本兼容与 parse-safe」段;结果反常、无报错却不生效:读 engine-quirks。
+- `launch_editor` → editor;`game_*` → bridge;`ui_*` → ui;`runtime(record_*)` → recording。
+- 改 `.gd`/`.tscn`、交付验证:对照 `godot-mcp-workflow-safe-edit.md`、`godot-mcp-workflow-verify.md`。
