@@ -15,6 +15,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 > 2026-12-18 把 Godot 4.8 列为正式支持范围(维护者决定),版本四件套 0.41.5→0.41.6(patch)。不增删工具/action。
 >
+> 同日较早的 `e6243394`(fix(deps):升级 ws 并清除 npm audit 的其余依赖通告)**不属于本版**,它已随 [0.41.5] 登记在 [0.41.5] 段。`check:changelog-sync` 的窗口按最近版本段的日期取整天、只查 [Unreleased] 与最近版本段,同日的第二个版本会把前一个版本段里的登记当成漏登,所以这里留一个哈希指针。
+>
 > **行为变化(使用方须知)**:
 >
 > 1. **支持范围声明由 4.5–4.7 改为 4.5–4.8**:README 双语对比表、`AGENTS.md` 的技术栈行、`server.json` 与 `Dockerfile` 的简介同步改;规则库 `godot-mcp-engine-quirks.md`「版本兼容与 parse-safe」段的支持矩阵改为 4.5–4.8,「跨版本验证跑双端」的上限由 4.7.x 改为 4.8.x(下限 4.5 不变:新增 API 仍先确认 4.5 已存在)。已装过旧规则文件的项目要重新运行 `setup_project_rules`(传 `rules_mode=update`)才会拿到。
