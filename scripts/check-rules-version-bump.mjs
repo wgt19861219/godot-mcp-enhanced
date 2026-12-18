@@ -92,6 +92,8 @@ if (versionBumped) {
 console.error('✗ 规则模板内容已变更，但 package.json version 未 bump。');
 console.error('  变更的文件：' + changedFiles.join(', '));
 console.error('  这会导致用户 reconcile 时静默漏更新（spec §4 不变式）。');
-console.error('  请 bump package.json version 后再提交规则模板改动：');
-console.error('    npm version patch --no-git-tag-version');
+console.error('  请 bump package.json version 后再提交规则模板改动。');
+console.error('  不要用 npm version（它会连带改写锁文件 package-lock.json）；手改 package.json 的 version 后跑：');
+console.error('    npm run version-sync');
+console.error('  再补 CHANGELOG 定版段与 README 版本行，其余步骤见 AGENTS.md「发版前额外门禁」的例外条款。');
 process.exit(1);
