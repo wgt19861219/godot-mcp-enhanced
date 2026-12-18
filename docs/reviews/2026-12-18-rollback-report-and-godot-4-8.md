@@ -220,3 +220,4 @@
 - **NIT-4 不改**：说的是不入库的临时探针脚本。
 - **对「未能核实」第 3 条的补充**：B-1 的第 1 条用例在实现未改时实际跑过一次，失败点就是旧报文（`Rollback attempted for 1 files.`）；第 2、3 条没有在旧实现上重跑。
 - **验证时遇到的**：提交 `06b34c3f` 之前，验证技能的选测里 `test/editor-fallback-integration.test.js` 失败 1 次，即 `docs/flaky-watchlist.md` 的 FLAKY-008（path A，第 137 行）；单跑 6 次均通过，已在观察名单里补一条复发记录。再跑一轮，4 项全过。
+- **审查之后追加的一笔（2026-12-18 晚，未再送审）**：维护者决定把 Godot 4.8 列为正式支持范围，定版 0.41.6。改动是把支持范围声明里的「4.5–4.7」全部改成「4.5–4.8」：`README.md`、`README.en.md`、`AGENTS.md`、`server.json`、`Dockerfile`，以及规则双副本 `docs/rules/godot-mcp-engine-quirks.md` 与 `src/tools/rule-templates.ts` 里的两处；生成物按流程重生成，没有手改。编辑器层在本机实测过：按 `.github/workflows/editor-e2e.yml` 的方式，把 5 个编辑器端到端测试文件逐个放进独立进程跑（真 GUI 编辑器 + 插件），4.8-stable 与 4.7.2 都是 17 条全过、0 跳过。这一笔落在独立审查之后，没有再送审。没有动的三项：`editor-e2e.yml` 每日工作流仍只跑 4.7.2；`docs` 工具用的离线 API 快照仍是 4.7；GitHub 仓库简介在仓库之外。

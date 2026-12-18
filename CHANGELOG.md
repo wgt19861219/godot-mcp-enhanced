@@ -11,6 +11,16 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - (已收口) 杀事件入 JSONL 审计通道 **四期已实现**(原二期 Task 3 终审 deferred M-3 / T3-M-3)——三类杀事件(budget_kill/evict/evict_exhausted)写 `~/.godot-mcp/machine-audit.jsonl` 并与采样通道双落(commit b7b466e4,见 [0.41.0]),移出遗留清单。
 - (已收口) 反馈批 Task 4(挂起)——bridge 实例归属 **0.41.1 已实现**(原 11-22 条挂账的「可见性/隔离面」):spawn 注入 owner → 心跳与 ping 透出 `ownerPid` → `resolveBridgePort` 偏好本 server 条目 → ping 归属注解 + `run_project` 响应被杀尾注(Task 4,commits 759dc487+1dc6fdc8,见 [0.41.1]),移出遗留清单;「跨 server 互杀」根因经代码求证排除,A 窗口消失的原因未定位。
 
+## [0.41.6] - 2026-12-18
+
+> 2026-12-18 把 Godot 4.8 列为正式支持范围(维护者决定),版本四件套 0.41.5→0.41.6(patch)。不增删工具/action。
+>
+> **行为变化(使用方须知)**:
+>
+> 1. **支持范围声明由 4.5–4.7 改为 4.5–4.8**:README 双语对比表、`AGENTS.md` 的技术栈行、`server.json` 与 `Dockerfile` 的简介同步改;规则库 `godot-mcp-engine-quirks.md`「版本兼容与 parse-safe」段的支持矩阵改为 4.5–4.8,「跨版本验证跑双端」的上限由 4.7.x 改为 4.8.x(下限 4.5 不变:新增 API 仍先确认 4.5 已存在)。已装过旧规则文件的项目要重新运行 `setup_project_rules`(传 `rules_mode=update`)才会拿到。
+
+- **docs(release): Godot 4.8 列为正式支持范围并定版 `0.41.6`(patch, 2026-12-18)**:CI 的 `godot-matrix` 已在 [0.41.5] 加入 4.8-stable(headless 与游戏桥两层)。本版补上编辑器层的本机实测:按 `.github/workflows/editor-e2e.yml` 的方式,把 5 个编辑器端到端测试文件逐个放进独立进程跑(真 GUI 编辑器 + 插件),4.8-stable 与 4.7.2 都是 17 条全过、0 跳过(崩溃重连与并发 2 条、撤销 1 条、资源工具 7 条、断点调试 4 条、能力发现 3 条)。**没改的**:`editor-e2e.yml` 每日工作流仍只跑 4.7.2;`docs` 工具用的离线 API 快照仍是 4.7(4.8 的差异靠 `engine` 工具查运行中引擎);GitHub 仓库简介在仓库之外,没有动。版本四件套经 `npm run version-sync`、`npm run build-matrix`、`npm run gen:tool-docs` 完成(`docs/tools` 46 个文档随版本重生成),不改 `package-lock.json`。
+
 ## [0.41.5] - 2026-12-18
 
 > 2026-12-18 借鉴点第一批(规则库补 Godot 4.8 / CI 矩阵加 4.8-stable / `project_replace` 回滚失败保留原件)与两项先行修复(2026-12-18 依赖安全更新、2026-12-17 MCP 服务端指令订正)合版,版本四件套 0.41.4→0.41.5(patch)。不增删工具/action;规则双副本同步补 4.8 条目。

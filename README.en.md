@@ -77,7 +77,7 @@ npx godot-mcp-enhanced skills install    # installs game-wizard (plus 6 more ski
 | Architecture | **three-tier: headless + editor + bridge** | single editor WS [^p1] | stdio [^p1] | headless CLI [^p1] | TS server + editor plugin over TCP [^p4] |
 | **Runtime control (engine-level)** | **✅ game bridge: live state / input simulation / record-replay / frame-verify** | ❌ file & editor only | ❌ | ❌ | ✅ 11 runtime tools [^p4] |
 | **Deterministic playtest (freeze / frame-stepping / RNG lock)** | **✅ freeze / step_until with structured conditions / `playtest.seed` RNG lock + fixed_delta / snapshot-restore** | — | — | — | ✅ freeze→step→screenshot (no RNG lock / conditional stepping) [^p4][^p5] |
-| Godot 4.5–4.7 compat matrix | **✅** | — | — | — | — (4.x only) [^p4] |
+| Godot 4.5–4.8 compat matrix | **✅** | — | — | — | — (4.x only) [^p4] |
 | Chinese tool descriptions | **✅** | — | — | ❌ | ❌ |
 
 [^p1]: https://github.com/youichi-uda/godot-mcp-pro README (includes its own comparison table), fetched 2026-06-27

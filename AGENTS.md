@@ -139,7 +139,7 @@ agent 不得直接编辑(需改时改源文件并说明同步方式):
 ## 项目概述
 
 - **定位**:开源 MCP server(TypeScript npm 包,MIT),给 AI 客户端(Claude Code、Cursor、CodeBuddy 等)提供操作 Godot 的工具层。
-- **技术栈**:TypeScript(ES2022 / strict / Node16 模块)+ GDScript(Godot 4.5–4.7)+ MCP SDK v2;Vitest + `fast-check`(属性测试);ESLint;`tsc` 构建。依赖版本与项目版本号以 `package.json` 为准(版本由 `npm run version-sync` 管理,任何文档都不写死)。
+- **技术栈**:TypeScript(ES2022 / strict / Node16 模块)+ GDScript(Godot 4.5–4.8)+ MCP SDK v2;Vitest + `fast-check`(属性测试);ESLint;`tsc` 构建。依赖版本与项目版本号以 `package.json` 为准(版本由 `npm run version-sync` 管理,任何文档都不写死)。
 - **`src/`** 按子系统分目录(入口 `index.ts`):`tools/`、`core/`、`scripts/`、`tscn/`、`capability/`、`scoring/`、`cli/`、`daemon/`、`web-gui/`、`dashboard/`、`skills/`、`game-templates/`、`telemetry/`(opt-in,默认关)。
 - **dashboard ≠ web-gui**:`src/dashboard/` 是**独立只读 CLI 进程**(读日志渲染 TUI;无 HTTP、无写入、无 editor 连接,**不得有影响 server 行为的设置项**);`src/web-gui/` 是 **server 进程内嵌**的 HTTP+SSE 监控面 + **设置面板**(GUI 设置优先于客户端注入的 env;`GODOT_MCP_UNRESTRICTED` 仍 env-only,不进 GUI)。
 - **`src/cli/`**:客户端适配器 + `setup` / `configure` / `skills` / `doctor` 等子命令。竞品研究易误判"enhanced 无客户端配置能力",实际都在这里。
