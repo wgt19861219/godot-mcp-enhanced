@@ -159,17 +159,51 @@ export async function projectReplace(args: Record<string, unknown>): Promise<Too
       }
     } catch (writeErr) {
       // Rollback: restore .bak for already-renamed files
+      // 回滚本身也可能失败(Windows 上目标被杀毒软件或编辑器占用时 rename 会抛):此时目标
+      // 已经是替换后的内容,原件只剩这份 .bak——不能跟着下面的清理一起删掉。把 .bak 改名为
+      // <目标>.rollback-failed.bak 保留(同名备份已存在时编号递增,不覆盖更早的那份);改名也
+      // 失败则原地保留并跳过清理。两种情况都在报文里点名目标与备份路径。
+      const rollbackFailed: Array<{ target: string; backup: string }> = [];
+      const keepInPlace = new Set<string>();
       for (let i = 0; i < renamedCount.value; i++) {
-        try { renameSync(bakFiles[i]!, pendingWrites[i]!.filePath); } catch { /* best effort */ }
+        const target = pendingWrites[i]!.filePath;
+        const bak = bakFiles[i]!;
+        try {
+          renameSync(bak, target);
+        } catch {
+          let kept = `${target}.rollback-failed.bak`;
+          for (let n = 1; existsSync(kept); n++) kept = `${target}.rollback-failed.${n}.bak`;
+          try {
+            renameSync(bak, kept);
+          } catch {
+            kept = bak;
+            keepInPlace.add(bak);
+          }
+          rollbackFailed.push({ target, backup: kept });
+        }
       }
       // Cleanup .tmp and remaining .bak files
       for (const tmp of tmpFiles) {
         try { if (existsSync(tmp)) unlinkSync(tmp); } catch { /* best effort */ }
       }
       for (const bak of bakFiles) {
+        if (keepInPlace.has(bak)) continue;
         try { if (existsSync(bak)) unlinkSync(bak); } catch { /* best effort */ }
       }
-      return opsErrorResult('ATOMIC_WRITE_FAILED', `Batch write failed: ${(writeErr as Error).message}. Rollback attempted for ${renamedCount.value} files.`);
+      const restoredCount = renamedCount.value - rollbackFailed.length;
+      const rollbackNote = rollbackFailed.length === 0
+        ? (renamedCount.value > 0
+          ? ` Rolled back ${renamedCount.value} file(s); all originals restored.`
+          : ' No target file was replaced.')
+        : ` Rolled back ${restoredCount} file(s); ${rollbackFailed.length} file(s) could NOT be restored (each target now holds the replaced content; the original is kept at the backup path shown):\n`
+          + rollbackFailed.slice(0, 20).map(f => `  ${relOf(f.target)} -> ${relOf(f.backup)}`).join('\n')
+          + (rollbackFailed.length > 20 ? `\n  ... and ${rollbackFailed.length - 20} more` : '');
+      const suggestion = rollbackFailed.length === 0 ? undefined
+        : 'Copy each listed backup over its target to restore the original before doing anything else to that file, then rerun project_replace if still needed.'
+          + (keepInPlace.size > 0
+            ? ' Backups still named .bak could not be renamed, and the next run of this tool on the same file deletes them - restore them first.'
+            : ' Renamed backups (*.rollback-failed.bak) are not touched by later runs; delete them once the original is restored.');
+      return opsErrorResult('ATOMIC_WRITE_FAILED', `Batch write failed: ${(writeErr as Error).message}.${rollbackNote}`, suggestion ? { suggestion } : undefined);
     }
     // Success: cleanup .bak files
     for (const bak of bakFiles) {
