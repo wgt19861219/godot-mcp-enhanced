@@ -2,7 +2,7 @@
 
 > **适用范围**:本目录及子目录。
 > **文件定位**:`godot-mcp-enhanced` 仓库自身的**单一项目配置**(开发本 MCP server 时遵循的规则)。
-> **与 CLAUDE.md 的关系**:本文件独立存在,按通用 AGENTS.md 模板 19 维重组;`CLAUDE.md` 面向 Claude Code 客户端(自动加载的精简版:红线摘要 + 验证 + 本文件的节级索引,全文以本文件为准)。ZCode / Codex / Cursor / Cline 等遵循 AGENTS.md 标准的客户端读本文件。
+> **与 CLAUDE.md 的关系**:本文件独立存在;`CLAUDE.md` 面向 Claude Code 客户端(自动加载的精简版:红线摘要 + 验证 + 本文件的节级索引,全文以本文件为准)。ZCode / Codex / Cursor / Cline 等遵循 AGENTS.md 标准的客户端读本文件。
 > **注意区分**:本文件**不是** `setup_project_rules` 工具分发给目标 Godot 项目的 AGENTS.md(那是运行时产物,由 `src/tools/agentsmd-builder.ts` 生成);本文件是开发本仓库时用的规则。
 
 ---
@@ -158,7 +158,7 @@ agent 不得直接编辑(需改时改源文件并说明同步方式):
 export GODOT_PATH="D:/godot/Godot_v4.7.1-stable_win64.exe"
 
 # 可选:允许操作的项目路径白名单(分号分隔)
-export ALLOWED_PROJECT_PATHS="D:/GitHub/godot-mcp-enhanced"
+export ALLOWED_PROJECT_PATHS="D:/GitHub/godot-mcp-series/godot-mcp-enhanced"
 ```
 
 ---
@@ -177,7 +177,7 @@ export ALLOWED_PROJECT_PATHS="D:/GitHub/godot-mcp-enhanced"
 
 **默认不发版**(2026-08-19 用户定规):小版本迭代(feature/fix 批)合并即可,不随批走版本链——版本号不 bump、README 版本表不加行、matrix 按 package.json 当前版本生成;变更记录进 CHANGELOG `[Unreleased]` 段(Keep a Changelog 标准做法)。仅当用户明确说「发版/打 tag/发 release」时,才 bump 版本 + 跑下面第 4 项门禁 + `version-sync` + CHANGELOG 段定版 + README 版本行。
 
-**例外:规则模板门禁触发的 bump ≠ 发版**(2026-08-20 用户裁决 N-C):批次涉及 `src/tools/rule-templates.ts` 或规则副本(`.claude/rules/`、`docs/rules/`)变更时,`check-rules-version-bump.mjs` 硬门禁强制 bump——此时**照常走** bump + `npm run build` + `version-sync` + CHANGELOG 定版段 + README 版本行(即 0.32.7/0.32.8 先例),**但 npm publish / tag / GitHub Release 仍属发布动作,待用户明确指令**。原则:「默认不发版」管的是发布节奏;硬门禁管的是分发内容的版本演进(模板内嵌 `{{MCP_VERSION}}`,不 bump 则目标项目 reconcile 感知不到规则更新)——两者解耦,不视为冲突。
+**例外:规则模板门禁触发的 bump ≠ 发版**(2026-08-20 用户裁决 N-C):批次改了模板源 `src/tools/rule-templates.ts` 或 `src/tools/claudemd-builder.ts` 时,`check-rules-version-bump.mjs` 硬门禁强制 bump(脚本只监视这两个文件;规则副本(`.claude/rules/`、`docs/rules/`)经 `check:rules-sync` 须与模板源逐字同步,改副本同样落到这条门禁上)——此时**照常走** bump + `npm run build` + `version-sync` + CHANGELOG 定版段 + README 版本行(即 0.32.7/0.32.8 先例),**但 npm publish / tag / GitHub Release 仍属发布动作,待用户明确指令**。原则:「默认不发版」管的是发布节奏;硬门禁管的是分发内容的版本演进(模板内嵌 `{{MCP_VERSION}}`,不 bump 则目标项目 reconcile 感知不到规则更新)——两者解耦,不视为冲突。
 
 发版(打 tag / 发 release)前,在上述三项基础上额外跑:
 
@@ -198,7 +198,7 @@ export ALLOWED_PROJECT_PATHS="D:/GitHub/godot-mcp-enhanced"
 ### 独立副本同步约束（改动规则副本后，⚠️ 高频踩坑）
 
 7. 规则副本文件与 `src/tools/rule-templates.ts` 是**两份独立副本**(非生成关系),改任一份必须同步另一份;CI 以 `STRICT=1 npm run check:rules-sync`(`scripts/check-rules-content-sync.mjs`)双向逐字对账,本地预验需先 `npm run build`。
-   - 改了 `rule-templates.ts` 还须 bump 版本(`check-rules-version-bump.mjs` 拦截)+ `npm run build`;bump 做法见上方「发版前额外门禁」的例外条款与 CHANGELOG 最近一次定版条目(不改动 `package-lock.json`)。
+   - 改了 `rule-templates.ts` 或 `claudemd-builder.ts` 还须 bump 版本(`check-rules-version-bump.mjs` 拦截)+ `npm run build`;bump 做法见上方「发版前额外门禁」的例外条款与 CHANGELOG 最近一次定版条目(不改动 `package-lock.json`)。
    - 来由:2026-07-27 get_node_layout PR(final review 漏抓 drift,第三方审查才发现)。
 
 ### plan 落地后必出第三方审查文档
@@ -217,7 +217,7 @@ export ALLOWED_PROJECT_PATHS="D:/GitHub/godot-mcp-enhanced"
 
 - **TypeScript**:
   - 细则(`strict` + `noUncheckedIndexedAccess`、禁 `any`、未使用变量、`prefer-const`、ESM import 带 `.js` 扩展名)由 `tsconfig.json` 与 `eslint.config.js` 强制,以配置为准。
-- **GDScript**:遵循 Godot 官方风格指南(见 `docs/rules/godot-mcp-engine-quirks.md` 的 GDScript 规范段)。
+- **GDScript**:遵循 Godot 官方风格指南。
 - **缩进**:TypeScript 2 空格(项目惯例);GDScript 按官方 Tab。
 - **文件命名**:`kebab-case.ts`(如 `game-bridge.ts`、`error-analyzer.ts`);工具目录同名(如 `src/tools/animation/`)。
 - **工具描述**:MCP 工具的 `description` 字段用**简体中文**(服务中文 Godot 开发者社区)。

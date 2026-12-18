@@ -230,7 +230,7 @@ P1a 十项全部成立。
 | N3 | 成立，细节订正 | 已修：改 `addons/`、`src/scripts/` 的 `.gd` 前读 editor **与** engine-quirks「版本兼容与 parse-safe」段。审查意见把「原生类虚函数禁 `super()`」归在 engine-quirks，实际在 `docs/rules/godot-mcp-editor.md:97`；parse-safe 段在 `docs/rules/godot-mcp-engine-quirks.md:79`。两份都指 | 同左 |
 | N4 | 成立 | 已修：第 7 项补「bump 做法见上方『发版前额外门禁』的例外条款与 CHANGELOG 最近一次定版条目（不改动 `package-lock.json`）」 | `CHANGELOG.md` 0.41.4 段写明「不改动 `package-lock.json`」 |
 | N5 | 成立 | 已修：语言约束恢复「必须始终用简体中文」 | `AGENTS.md`「语言」节 |
-| N6、N7、N8、N13 | 成立 | **未修**：均为既有问题，不在本次范围；列入台账「延后未修」，待用户定 | — |
+| N6、N7、N8、N13 | 成立 | 2026-12-17 **未修**（既有问题，列入台账「延后未修」待用户定）；**2026-12-18 已修**，见文末「延后项处置（2026-12-18）」 | 见文末 |
 | N9 | 成立 | 已修：对账脚本头注释两处改为不带路径的表述 | `scripts/check-rules-content-sync.mjs:4,14` |
 | N10 | 成立 | 已修：「漏跑由 CI 重生成后比对拦截」只挂在 capability-matrix 后，`build/` 不再带这句 | `AGENTS.md`「分发产物与独立副本边界」节 |
 | N11 | 成立 | 已修：节级索引补「改 `AGENTS.md` → 工具兼容性差异」；`ref-check.mjs` 增加「索引不得漏节」检查 | 修前报漏，修后通过 |
@@ -240,7 +240,7 @@ P1a 十项全部成立。
 
 **对两条 Ruling 异议的回应**
 
-- Ruling 7：接受「代价低估」，已按 N4 补指针。对账脚本同目录的 `check-rules-version-bump.mjs:92-96` 报错文案仍推荐 `npm version`，属既有问题，未动，已列入台账。
+- Ruling 7：接受「代价低估」，已按 N4 补指针。对账脚本同目录的 `check-rules-version-bump.mjs:92-96` 报错文案仍推荐 `npm version`，属既有问题，未动，已列入台账（2026-12-18 已修，见文末「延后项处置」）。
 - Ruling 13：接受「本仓库有给 check 脚本写测试的惯例」这一事实订正。仍未新增测试：给对账脚本写测试要先给脚本加可注入的仓库根；「`.claude/rules/` 只留 core.md」的布局锁会挡住报告 §8.6 预留的回退路径（把 engine-quirks、editor 挪回常驻）。作为延后项交用户定。
 
 **因修复新增的裁决**
@@ -252,3 +252,29 @@ P1a 十项全部成立。
 - `AGENTS.md` 23,285B / 313 行；`CLAUDE.md` 1,677B / 30 行。
 - Claude Code 每会话常驻 139,108 → 25,249B；agent 面总量 219,429 → 203,322B。
 - 冻结 diff 20 个文件，+82 / −330，8 个 100% 重命名，与 `git diff HEAD -M` 逐字节一致，无 `# WA:` 被删。
+
+---
+
+## 延后项处置（2026-12-18）
+
+用户裁决：N7 删括注、N8 换当前仓库路径；修完开分支提交并快进合并进本地 master。分支 `docs/agents-deferred-nits-20261218`。
+
+| 项 | 改动 | 依据 |
+|---|---|---|
+| N6 | `AGENTS.md`「发版前额外门禁」例外条款改为：改了模板源 `src/tools/rule-templates.ts` 或 `src/tools/claudemd-builder.ts` 时门禁强制 bump，规则副本经 `check:rules-sync` 须与模板源逐字同步；第 7 项补上 `claudemd-builder.ts` | 脚本的 `TEMPLATE_FILES`（`scripts/check-rules-version-bump.mjs:16-19`）只列这两个文件 |
+| N7 | `AGENTS.md` 代码风格节删掉指向不存在段落的括注，只留「遵循 Godot 官方风格指南」 | `docs/rules/godot-mcp-engine-quirks.md` 的标题里没有 GDScript 规范段 |
+| N8 | `AGENTS.md` 开发命令节示例改为 `D:/GitHub/godot-mcp-series/godot-mcp-enhanced` | — |
+| N13 | `AGENTS.md` 开头删掉「按通用 AGENTS.md 模板 19 维重组」 | — |
+| 报错文案 | `scripts/check-rules-version-bump.mjs` 不再推荐 `npm version`，改为「手改 `package.json` 的 version → `npm run version-sync` → CHANGELOG 定版段与 README 版本行」，并指向 AGENTS.md 的例外条款 | 变异检验：干净树 exit 0；给 `src/tools/rule-templates.ts` 追加一行后 exit 1 并输出新文案 |
+
+验证（数字由命令输出）：
+
+- `ref-check.mjs` 结构自检通过（`AGENTS.md` 313 行 / `CLAUDE.md` 30 行）。
+- `git grep` 查「19 维」「旧仓库路径」「GDScript 规范段」「`npm version patch --no-git`」在 `AGENTS.md` 与脚本中零命中。
+- `npx eslint scripts/check-rules-version-bump.mjs` 0 errors，1 条既有 warning（第 79 行 `no-useless-assignment`，不是本次引入）。
+
+没做的：
+
+- 没有另派独立审查：修法来自本审查的既定结论，改动是 4 处文字订正加 1 处报错文案。
+- `src/tools/rule-templates.ts` 头注释（第 4–8 行）仍把规则副本写在 `.claude/rules/`，2026-12-17 移位后已过期；改它会触发版本门禁，留到下一次 bump 时一并改。
+- 对账脚本的回归测试与布局锁（Ruling 13 / 19）仍待用户定。
