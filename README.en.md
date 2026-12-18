@@ -262,7 +262,7 @@ This auto-generates:
 
 ## Requirements
 
-- Godot Engine 4.x (tested 4.6+)
+- Godot Engine 4.x (4.5–4.8 compat matrix)
 - Node.js >= 18
 - GUT addon (for `run_tests`)
 

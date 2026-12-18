@@ -25,7 +25,7 @@
    claude mcp add -s user godot -- npx -y godot-mcp-enhanced
    ```
 
-3. 本机已装 Godot 4.5–4.7 并设 `GODOT_PATH`(或走 PATH/注册表自动搜索;详见 [README 快速开始](../../README.md#快速开始));
+3. 本机已装 Godot 4.5–4.8 并设 `GODOT_PATH`(或走 PATH/注册表自动搜索;详见 [README 快速开始](../../README.md#快速开始));
 4. 首次对项目运行 `setup_project_rules`(生成 `.claude/settings.json` hook 与项目规则,CCGS 已有自己的 settings.json,用 `hooks=false` 只取规则,或先备份)。
 
 > **注意**:CCGS 与本 MCP 的 `.claude/settings.json` 可能都写 hooks。冲突时保留两者各自条目即可;本 MCP 的 hook 只在编辑 `.gd` 后提醒运行 `validate_scripts`,与 CCGS hooks 职责不重叠。

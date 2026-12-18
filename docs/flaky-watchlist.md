@@ -93,3 +93,15 @@
 - **核查**：单跑 `npx vitest run test/editor-fallback-integration.test.js`；超时常量 `grep -n "connectTimeout ??\|authTimeout ??" src/core/EditorConnection.ts`；降级回调 `grep -n "onDegrade" src/GodotServer.ts`
 - **复发记录**：2026-12-17 不限 worker 的全量 2 次（path B、path A 各 1 次；两轮其余 542 文件 / 8418 例通过；失败后单跑 3 次均 4 passed）
   - 2026-12-18 1 次：分支 `feat/rollback-report-and-godot-4-8` 的验证技能选测（148 个文件，并发高于 CI 的 2 个 worker；path A 第 137 行，报错与上面相同）。同一天同一工作区用 `--maxWorkers=2` 的全量 6 轮，本文件全部通过；失败后单跑 6 次均 4 passed。当次改动只涉及 `src/tools/script/project-replace.ts` 与它的测试，本文件不读取
+
+## FLAKY-009 · Windows 上在系统临时目录建符号链接/目录联接偶发 `EPERM: operation not permitted, symlink`（环境性，未修复）
+
+- **首见**：2026-12-18（分支 `feat/rollback-report-and-godot-4-8` 的 worktree，`--maxWorkers=2` 的全量，Godot 4.8-stable；同一棵树 20 分钟前的全量与之后的第三遍全量均通过）
+- **位置**：凡是建目录联接（`symlinkSync(…, 'junction')`）或文件符号链接的用例——`test/core/routed-path-params.test.ts`、`test/core/routed-path-params-dispatcher.test.ts`、`test/core/EditorToolExecutor-path-params.test.ts`、`test/security-paths.test.js`、`test/addon-version.test.ts`、`test/editor-auth.test.js`、`test/cli/doctor.test.ts` 的 `listAddonFiles skips symlinks (B6 escape prevention)`；同一次运行里还伴随写文件/改名超时（`test/user-settings.test.ts`、`test/web-gui/server-*.test.ts`、`test/web-gui/settings-api.test.ts`、`test/gdscript-unit.test.ts`）
+- **现象**：前置步骤里 `symlinkSync` 抛 `EPERM: operation not permitted, symlink '<目标>' -> '<链接>'`，该文件其余用例随之连带失败（清理时 `afterEach` 报 `restore is not a function` / `executor` 为 undefined、`ENOTEMPTY`、多出一条审计记录）；另有一批 10 秒超时，与 1 条 `EPERM: rename … .tmp -> …`
+- **规模**：第一遍全量 11 个文件 56 条失败（其中 44 条是建链接被拒），耗时 1021 秒（正常约 430 秒）；第二遍全量 1 条（`test/godot-finder-path-config.test.ts` 里 `.tmp` 改名被拒）；第三遍全量 0 条。另一位审查方独立运行 `test/cli/doctor.test.ts` 时同一类用例失败 1 次，整文件重跑通过
+- **疑似机理**（没有定位到具体软件）：出错期间机器并不卡（CPU 约 15%、空闲内存约 10GB、磁盘空闲），进程创建只要一百多毫秒，失败的文件单独跑全过（`routed-path-params` 21 条 775 毫秒）——像是系统临时目录下刚写出的文件或新建的链接被别的程序占着或拒掉，常见来源是杀毒软件的实时扫描。不是权限位的问题：同一个 shell 稍后就能建
+- **与当次改动的关系**：失败的是路径安全类用例，不读当次改动的文件（版本声明、`doctor` 的版本判定）
+- **处置倾向**：遇到时先判断是不是环境问题（同一文件单独跑、看机器负载、看是否成批出现在建链接处），是就重跑，不往代码里追；连续两遍以上再查安全软件的拦截记录。可以考虑给建链接的测试辅助函数加一次有限重试（`EPERM` 时等 100 毫秒再试一次），未动手
+- **核查**：全量前先做预检——在临时目录里各建一次目录联接、文件符号链接、原子写并计时（任一步失败或超过 1 秒就不开跑）；出错后数 vitest `Failed Tests` 段里 `Error: EPERM … symlink` 的条数
+- **复发记录**：2026-12-18 全量 2 次（第一遍 56 条、第二遍 1 条；其间与之后的单跑均通过）
