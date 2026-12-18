@@ -200,7 +200,7 @@ jobs:
   # exited unexpectedly)。本地 Windows 零复现(fs.watch 行为不同)。Windows 守护退本地
   # (开发者跑 vitest run 验证 game-bridge.test.ts + process-state win32 分支)。详见 issue #15。
 
-  # Godot 多版本矩阵（4.6.3 + 4.7.2）：编译门禁（gdscript-only gate 真 blocking）+ E2E。
+  # Godot 多版本矩阵（4.6.3 + 4.7.2 + 4.8）：编译门禁（gdscript-only gate 真 blocking）+ E2E。
   # check job 的 gdscript blocking 经 score:gate（6 维）；本 job 不跑 score（无 lcov/audit），
   # 用独立 gdscript-only gate 消费 coverage/gdscript-report.json。
   godot-matrix:
@@ -217,6 +217,9 @@ jobs:
           - name: "4.7.2"
             url: "https://github.com/godotengine/godot/releases/download/4.7.2-stable/Godot_v4.7.2-stable_linux.x86_64.zip"
             bin: "Godot_v4.7.2-stable_linux.x86_64"
+          - name: "4.8"
+            url: "https://github.com/godotengine/godot/releases/download/4.8-stable/Godot_v4.8-stable_linux.x86_64.zip"
+            bin: "Godot_v4.8-stable_linux.x86_64"
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4  # L-28: SHA 固定(tag 重指不可变)
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4  # L-28: SHA 固定(tag 重指不可变)

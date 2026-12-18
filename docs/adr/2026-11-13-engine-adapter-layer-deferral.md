@@ -52,6 +52,7 @@ logger、guard、audit-log、middleware、tool-registry、tool-circuit-breaker�
 
 - 主会话预跑:`GODOT_PATH=D:\godot\Godot_v4.8-dev6_win64_console.exe npm run check:gdscript` → **errors=0 warnings=0**(addons 全量编译,4.8-dev6 兼容性先行确认)。
 - CI 矩阵(godot-matrix job,现 4.6.3 + 4.7.2 双行)**暂不加 4.8-dev 快照行**:dev 每日构建的 releases/download URL 会失效,无法像 stable 那样 pin 住下载地址;等 4.8-beta/stable(URL 稳定)发布后再进矩阵。综述建议①的「4.8 系列预跑」由本次本地验证 + 本记录承接,不构成 CI 义务缺口。
+- **2026-12-18 后续**:4.8-stable 已于 2026-12-10 发布,下载地址可 pin。本机(Windows)先在 4.8-stable 上跑完全量测试(0 失败)、`check:gdscript`(errors=0)与 `godot-matrix` job 的那 16 个 E2E 测试文件(180 过 / 0 失败 / 2 跳过,与 4.7.2 同结果),矩阵才加入 4.8 一行,现为 4.6.3 + 4.7.2 + 4.8 三行;Linux runner 上的首跑结果以 CI 为准。见 CHANGELOG 0.41.5。
 
 ## 关联
 
