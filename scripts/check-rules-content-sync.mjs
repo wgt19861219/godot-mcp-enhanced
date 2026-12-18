@@ -19,14 +19,21 @@
 //   STRICT=1        = drift 时 exit 1(CI 阻断,2026-08-16 起接入,新 drift 防护)
 //
 // 用法: node scripts/check-rules-content-sync.mjs(需先 npm run build)
-// 退出码: advisory 恒 0 / STRICT 0=一致 1=drift 或 build 产物不可加载
+//      --root <仓库根> 指定根目录(测试用;夹具需自带 build 产物与 GD 端口常量文件)
+// 退出码: advisory 恒 0 / STRICT 0=一致 1=drift 或 build 产物不可加载 / 2=用法错误
 
 import { readFileSync, existsSync, readdirSync } from 'fs';
-import { join, dirname } from 'path';
+import { join, dirname, resolve } from 'path';
 import { fileURLToPath, pathToFileURL } from 'url';
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
-const repoRoot = join(__dirname, '..');
+// --root <dir> 指定仓库根(测试用,对齐 version-sync.mjs 的同名参数);默认取脚本所在的仓库
+const rootFlag = process.argv.indexOf('--root');
+if (rootFlag !== -1 && !process.argv[rootFlag + 1]) {
+  console.error('用法: node scripts/check-rules-content-sync.mjs [--root <仓库根>]');
+  process.exit(2);
+}
+const repoRoot = rootFlag === -1 ? join(__dirname, '..') : resolve(process.argv[rootFlag + 1]);
 
 // 动态 import rule-templates.ts 编译产物(build/tools/rule-templates.js)
 const templatesPath = join(repoRoot, 'build', 'tools', 'rule-templates.js');
