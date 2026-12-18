@@ -155,7 +155,7 @@ describe('doctor', () => {
 
   // ─── 易用性批4 (2026-09-19):版本检查 / 白名单提示 / 不适用标记 ───
 
-  it('reports supported version 4.5–4.7 as ✓', async () => {
+  it('reports supported version 4.5–4.8 as ✓', async () => {
     const { runDoctor } = await import('../../src/cli/doctor.js');
     const { detectGodotVersion } = await import('../../src/core/godot-finder.js');
     vi.mocked(detectGodotVersion).mockResolvedValueOnce('4.6.1.stable');
@@ -163,7 +163,22 @@ describe('doctor', () => {
     const exitSpy = vi.spyOn(process, 'exit').mockImplementation((() => { throw new Error('exit'); }) as never);
     await runDoctor([]).catch(() => {});  // mock 环境下 Node/Godot 全 ✓ 不 exit,catch 兜底
     const output = logSpy.mock.calls.map(c => c.join(' ')).join('\n');
-    expect(output).toContain('Godot version 4.6.1.stable (supported 4.5–4.7)');
+    expect(output).toContain('Godot version 4.6.1.stable (supported 4.5–4.8)');
+    logSpy.mockRestore(); exitSpy.mockRestore();
+  });
+
+  // 2026-12-18(0.41.6): Godot 4.8 列为正式支持范围。此前 4.8 落在「> 4.7 未验证兼容」的警告分支,
+  // 与声明矛盾(第二轮独立审查 IMP-1)。版本串取自 4.8-stable 的 `--version` 实际输出。
+  it('reports Godot 4.8 as ✓ without the unverified warning (supported since 0.41.6)', async () => {
+    const { runDoctor } = await import('../../src/cli/doctor.js');
+    const { detectGodotVersion } = await import('../../src/core/godot-finder.js');
+    vi.mocked(detectGodotVersion).mockResolvedValueOnce('4.8.stable.official.6b1d9928d');
+    const logSpy = vi.spyOn(console, 'log').mockImplementation(() => {});
+    const exitSpy = vi.spyOn(process, 'exit').mockImplementation((() => { throw new Error('exit'); }) as never);
+    await runDoctor([]).catch(() => {});
+    const output = logSpy.mock.calls.map(c => c.join(' ')).join('\n');
+    expect(output).toContain('✓ Godot version 4.8.stable.official.6b1d9928d (supported 4.5–4.8)');
+    expect(output).not.toContain('未验证兼容');
     logSpy.mockRestore(); exitSpy.mockRestore();
   });
 
@@ -175,19 +190,19 @@ describe('doctor', () => {
     const exitSpy = vi.spyOn(process, 'exit').mockImplementation((() => { throw new Error('exit'); }) as never);
     await expect(runDoctor([])).rejects.toThrow('exit');
     const output = logSpy.mock.calls.map(c => c.join(' ')).join('\n');
-    expect(output).toContain('✗ Godot version 3.5.stable.official unsupported (requires 4.5–4.7)');
+    expect(output).toContain('✗ Godot version 3.5.stable.official unsupported (requires 4.5–4.8)');
     logSpy.mockRestore(); exitSpy.mockRestore();
   });
 
-  it('reports Godot > 4.7 as warn (unverified, not error)', async () => {
+  it('reports Godot > 4.8 as warn (unverified, not error)', async () => {
     const { runDoctor } = await import('../../src/cli/doctor.js');
     const { detectGodotVersion } = await import('../../src/core/godot-finder.js');
-    vi.mocked(detectGodotVersion).mockResolvedValueOnce('4.8.1.stable');
+    vi.mocked(detectGodotVersion).mockResolvedValueOnce('4.9.1.stable');
     const logSpy = vi.spyOn(console, 'log').mockImplementation(() => {});
     const exitSpy = vi.spyOn(process, 'exit').mockImplementation((() => { throw new Error('exit'); }) as never);
     await runDoctor([]).catch(() => {});
     const output = logSpy.mock.calls.map(c => c.join(' ')).join('\n');
-    expect(output).toContain('! Godot version 4.8.1.stable > 4.7');
+    expect(output).toContain('! Godot version 4.9.1.stable > 4.8');
     logSpy.mockRestore(); exitSpy.mockRestore();
   });
 

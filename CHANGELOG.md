@@ -20,6 +20,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 > **行为变化(使用方须知)**:
 >
 > 1. **支持范围声明由 4.5–4.7 改为 4.5–4.8**:README 双语对比表、`AGENTS.md` 的技术栈行、`server.json` 与 `Dockerfile` 的简介同步改;规则库 `godot-mcp-engine-quirks.md`「版本兼容与 parse-safe」段的支持矩阵改为 4.5–4.8,「跨版本验证跑双端」的上限由 4.7.x 改为 4.8.x(下限 4.5 不变:新增 API 仍先确认 4.5 已存在)。已装过旧规则文件的项目要重新运行 `setup_project_rules`(传 `rules_mode=update`)才会拿到。
+>
+> 2. **`doctor` 对 Godot 4.8 不再报「未验证兼容」**:`godot-mcp-enhanced doctor` 的版本判定上限由 4.7 提到 4.8,4.5–4.8 输出 `✓ … (supported 4.5–4.8)`;高于 4.8 的版本仍是警告(回退建议改为 4.8.x),低于 4.5 或主版本不是 4 仍判不支持。靠文本匹配 `> 4.7` 的脚本需要跟着改。
+
+- **fix(cli): `doctor` 的 Godot 版本兼容判定同步到 4.5–4.8(2026-12-18)**:把支持范围声明改成 4.5–4.8 时漏了这条用户直接可见的判定——4.8 用户运行 `godot-mcp-enhanced doctor` 会看到「⚠ Godot version … > 4.7 — 未验证兼容,遇异常可回退 4.7.x」,与 README 和规则库的声明矛盾(第二轮独立审查 IMP-1,见 [`docs/reviews/2026-12-18-rollback-report-and-godot-4-8-r2.md`](docs/reviews/2026-12-18-rollback-report-and-godot-4-8-r2.md))。`src/cli/doctor.ts` 的判定上限由 4.7 提到 4.8,三句文案与注释同步;`test/cli/doctor.test.ts` 里三条范围断言跟着改(「未验证」用例改用 `4.9.1.stable`),新增一条「4.8 判 ✓ 且不带未验证警告」的用例(版本串取自 4.8-stable 的 `--version` 实际输出)。先红后绿:只改测试时 47 条里 4 条失败,改代码后 47 条全过。修后用真的 4.8-stable 与 4.7.2 可执行文件各跑一次 `doctor`,都输出 `✓ Godot version … (supported 4.5–4.8)`。
 
 - **docs(release): Godot 4.8 列为正式支持范围并定版 `0.41.6`(patch, 2026-12-18)**:CI 的 `godot-matrix` 已在 [0.41.5] 加入 4.8-stable(headless 与游戏桥两层)。本版补上编辑器层的本机实测:按 `.github/workflows/editor-e2e.yml` 的方式,把 5 个编辑器端到端测试文件逐个放进独立进程跑(真 GUI 编辑器 + 插件),4.8-stable 与 4.7.2 都是 17 条全过、0 跳过(崩溃重连与并发 2 条、撤销 1 条、资源工具 7 条、断点调试 4 条、能力发现 3 条)。**没改的**:`editor-e2e.yml` 每日工作流仍只跑 4.7.2;`docs` 工具用的离线 API 快照仍是 4.7(4.8 的差异靠 `engine` 工具查运行中引擎);GitHub 仓库简介在仓库之外,没有动。版本四件套经 `npm run version-sync`、`npm run build-matrix`、`npm run gen:tool-docs` 完成(`docs/tools` 46 个文档随版本重生成),不改 `package-lock.json`。
 

@@ -273,7 +273,9 @@ export async function runDoctor(_args: string[]): Promise<void> {
 
   // 2. Godot 发现 + 版本兼容
   // 易用性批4 (2026-09-19):版本不查时,装 Godot 3.x 的用户 doctor 全绿但工具全挂
-  // (本项目支持 4.5–4.7)。detectGodotVersion 会 throw(白名单拒/--version 失败),须 try-catch。
+  // (本项目支持 4.5–4.8)。detectGodotVersion 会 throw(白名单拒/--version 失败),须 try-catch。
+  // 0.41.6 (2026-12-18): Godot 4.8 列为正式支持范围,支持上限由 4.7 提到 4.8(第二轮独立审查 IMP-1:
+  // 声明改成 4.5–4.8 时这里漏改,4.8 用户会被提示「未验证兼容」)。
   const projectDir = process.cwd();
   // 反馈批次 C1: 记录本节发现结果,供 2.7b 的 godot-paths.json 命中判定消费
   // (findGodot 抛错时回落 GODOT_PATH env 值——反馈场景:json 白名单拒了显式 env 配置)
@@ -287,12 +289,12 @@ export async function runDoctor(_args: string[]): Promise<void> {
       const m = /^(\d+)\.(\d+)/.exec(ver);
       const major = m ? parseInt(m[1]!, 10) : 0;
       const minor = m ? parseInt(m[2]!, 10) : 0;
-      if (major === 4 && minor >= 5 && minor <= 7) {
-        console.log(status(true, `Godot version ${ver} (supported 4.5–4.7)`));
-      } else if (major === 4 && minor > 7) {
-        console.log(warn(`Godot version ${ver} > 4.7 — 未验证兼容,遇异常可回退 4.7.x`));
+      if (major === 4 && minor >= 5 && minor <= 8) {
+        console.log(status(true, `Godot version ${ver} (supported 4.5–4.8)`));
+      } else if (major === 4 && minor > 8) {
+        console.log(warn(`Godot version ${ver} > 4.8 — 未验证兼容,遇异常可回退 4.8.x`));
       } else {
-        console.log(status(false, `Godot version ${ver} unsupported (requires 4.5–4.7)`));
+        console.log(status(false, `Godot version ${ver} unsupported (requires 4.5–4.8)`));
         hasError = true;
       }
     } catch {
