@@ -247,4 +247,4 @@ GODOT_PATH=<同上> npm run check:gdscript
 # CI check 作业里「Run vitest」之前的各步照 ci.yml 执行；其中 check:rules-sync 与 check:changelog-sync 两步要带 STRICT=1
 ```
 
-处置后的验证（提交 `f91fe1ef` 加上声明面对齐的改动）：lint 0 错误（532 条警告）；全量 vitest 在 4.7.2 与 4.8-stable 上各 544 文件 / 8433 条 0 失败；CI 检查清单 20 项通过（两项严格模式都过）；GDScript 门禁两版各 41 个文件 errors=0；验证技能 `READY_FOR_SHIP tree=2cca49f4e585`。
+处置后的验证（提交 `f91fe1ef` 加上声明面对齐的改动）：lint 0 错误（532 条警告）；全量 vitest 在 4.7.2 与 4.8-stable 上各 544 文件 / 8433 条通过（另有 103 条跳过；比修复前多 1 条，是新增的 `doctor` 用例）0 失败；CI 检查清单 20 项通过（两项严格模式都过）；GDScript 门禁两版各 41 个文件 errors=0；验证技能 `READY_FOR_SHIP tree=2cca49f4e585`。
