@@ -3,7 +3,7 @@
     "godot": {
       "command": "node",
       "args": [
-        "D:/GitHub/godot-mcp-enhanced/build/index.js"
+        "D:/GitHub/godot-mcp-series/godot-mcp-enhanced/build/index.js"
       ],
       "env": {
         "GODOT_MCP_NO_DASHBOARD": "true",
