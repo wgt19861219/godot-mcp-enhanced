@@ -92,3 +92,4 @@
 - **处置倾向**：按 FLAKY-003 的先例给连接等待显式的超时预算，或改用条件等待；或把本文件挪进限并发的 e2e 项目。未动手
 - **核查**：单跑 `npx vitest run test/editor-fallback-integration.test.js`；超时常量 `grep -n "connectTimeout ??\|authTimeout ??" src/core/EditorConnection.ts`；降级回调 `grep -n "onDegrade" src/GodotServer.ts`
 - **复发记录**：2026-12-17 不限 worker 的全量 2 次（path B、path A 各 1 次；两轮其余 542 文件 / 8418 例通过；失败后单跑 3 次均 4 passed）
+  - 2026-12-18 1 次：分支 `feat/rollback-report-and-godot-4-8` 的验证技能选测（148 个文件，并发高于 CI 的 2 个 worker；path A 第 137 行，报错与上面相同）。同一天同一工作区用 `--maxWorkers=2` 的全量 6 轮，本文件全部通过；失败后单跑 6 次均 4 passed。当次改动只涉及 `src/tools/script/project-replace.ts` 与它的测试，本文件不读取
