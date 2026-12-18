@@ -2,7 +2,7 @@
 // 拆分来源：src/tools/script.ts（2026-09-20 可维护性批7，case→文件机械搬迁）。
 
 import { existsSync, readFileSync, writeFileSync, readdirSync, statSync, renameSync, unlinkSync, copyFileSync } from 'fs';
-import { join } from 'path';
+import { join, relative } from 'path';
 import type { ToolResult } from '../../types.js';
 import { textResult } from '../../types.js';
 import { requireProjectPath } from '../../core/args-validation.js';
@@ -55,7 +55,7 @@ export async function projectReplace(args: Record<string, unknown>): Promise<Too
       }
     } catch (err) {
       getLogger().debug('script', `scan dir for files: ${err instanceof Error ? err.message : err}`);
-      skippedDirs.push(dir.slice(p.length + 1) || dir);
+      skippedDirs.push(relative(p, dir) || dir);
     }
   }
   scanDir(p, 0);
@@ -63,7 +63,9 @@ export async function projectReplace(args: Record<string, unknown>): Promise<Too
     return opsErrorResult('INVALID_PARAMS', `Too many matching files (>${MAX_FILES}). Narrow the search with more specific extensions or add directories to exclude_dirs.`);
   }
 
-  const relOf = (absPath: string) => absPath.slice(p.length + 1);
+  // 审查 NIT-1(2026-12-18): 原先按 p.length + 1 截取,project_path 带尾部分隔符时会多切掉
+  // 一个字符——回滚失败的恢复报文里「备份在哪」因此残缺;改用 path.relative。
+  const relOf = (absPath: string) => relative(p, absPath);
 
   const changedFiles: string[] = [];
   const unchangedFiles: string[] = [];

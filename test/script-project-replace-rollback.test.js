@@ -1,6 +1,6 @@
 import { expect, it, beforeEach, afterEach, describe, vi } from 'vitest';
 import { existsSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
-import { join } from 'node:path';
+import { join, sep } from 'node:path';
 import { mockSuccessResult } from './helpers/mock-results.js';
 
 // Mock the executor — hoisted to top by Vitest
@@ -91,8 +91,8 @@ describe('project_replace rollback on rename failure', () => {
     };
   };
 
-  const runReplace = (search, replace) => script.handleTool('script', {
-    project_path: dirRef.path,
+  const runReplace = (search, replace, projectPath = dirRef.path) => script.handleTool('script', {
+    project_path: projectPath,
     action: 'project_replace',
     search,
     replace,
@@ -122,6 +122,8 @@ describe('project_replace rollback on rename failure', () => {
     const text = result.content?.[0]?.text ?? '';
     expect(text).toContain('ATOMIC_WRITE_FAILED');
     expect(text).toContain('Simulated rename failure');
+    // 第一次改名就失败：一个目标都没换入
+    expect(JSON.parse(text).error).toContain('No target file was replaced.');
 
     // 确认没有残留 .tmp 文件
     const tmpFiles = readdirSync(join(dirRef.path, 'scripts')).filter(f => f.endsWith('.tmp'));
@@ -199,5 +201,77 @@ describe('project_replace rollback on rename failure', () => {
     expect(readFileSync(earlier, 'utf-8')).toBe('EARLIER ORIGINAL\n');
     expect(readFileSync(join(scriptsDir, 'a.gd.rollback-failed.1.bak'), 'utf-8')).toContain('old_name()');
     expect(parsed.error).toContain(join('scripts', 'a.gd') + '.rollback-failed.1.bak');
+  });
+
+  it('reports that all originals were restored when rollback succeeds', async () => {
+    // a.gd 换入成功、b.gd 换入失败触发回滚；回滚本身走真实 renameSync
+    const norm = (p) => String(p).replace(/\\/g, '/').toLowerCase();
+    _renameMock = (src, dest) => {
+      if (norm(src).endsWith('/scripts/b.gd.tmp') && norm(dest).endsWith('/scripts/b.gd')) {
+        throw new Error('Simulated rename failure');
+      }
+      _fsReal.renameSync(src, dest);
+    };
+
+    const result = await runReplace('old_name', 'new_name');
+
+    const parsed = JSON.parse(result.content?.[0]?.text ?? '');
+    const scriptsDir = join(dirRef.path, 'scripts');
+    expect(parsed.error).toContain('Rolled back 1 file(s); all originals restored.');
+    expect(parsed.suggestion).toBeUndefined();
+    expect(readFileSync(join(scriptsDir, 'a.gd'), 'utf-8')).toContain('old_name()');
+    expect(existsSync(join(scriptsDir, 'a.gd.bak'))).toBe(false);
+    expect(existsSync(join(scriptsDir, 'a.gd.rollback-failed.bak'))).toBe(false);
+  });
+
+  it('keeps full relative paths when project_path ends with a separator', async () => {
+    failRollbackOfA(false);
+    const withSeparator = dirRef.path + sep;
+
+    const result = await runReplace('old_name', 'new_name', withSeparator);
+
+    // 尾部分隔符不能让相对路径少一个字符：这是「把备份拷回哪里」的恢复依据
+    // （断言连同行首缩进一起比：正确的 scripts\a.gd 本身包含 cripts\a.gd，否定断言比不出来）
+    const parsed = JSON.parse(result.content?.[0]?.text ?? '');
+    const aGd = join('scripts', 'a.gd');
+    expect(parsed.error).toContain(`\n  ${aGd} -> ${aGd}.rollback-failed.bak`);
+
+    // 成功路径的改动清单同理
+    _renameMock = null;
+    const again = await runReplace('new_name', 'final_name', withSeparator);
+    const text = again.content?.[0]?.text ?? '';
+    expect(text).toContain(`\n  ${aGd}`);
+  });
+
+  it('lists at most 20 unrestored files and counts the rest', async () => {
+    // 25 个文件：放行前 22 个换入，第 23 个换入失败触发回滚；已换入的 22 个回滚全部失败
+    rmSync(dirRef.path, { recursive: true, force: true });
+    const files = {};
+    for (let i = 0; i < 25; i++) files[`scripts/f${i}.gd`] = 'extends Node\n\nvar x = old_name\n';
+    dirRef.path = createTempProject(files);
+    ctx = createToolContext(dirRef.path);
+    let renamed = 0;
+    const norm = (p) => String(p).replace(/\\/g, '/').toLowerCase();
+    _renameMock = (src, dest) => {
+      const from = norm(src);
+      const to = norm(dest);
+      if (from.endsWith('.tmp')) {
+        renamed++;
+        if (renamed === 23) throw new Error('Simulated rename failure');
+      } else if (!to.includes('.rollback-failed')) {
+        throw new Error('Simulated rollback failure');
+      }
+      _fsReal.renameSync(src, dest);
+    };
+
+    const result = await runReplace('old_name', 'new_name');
+
+    const parsed = JSON.parse(result.content?.[0]?.text ?? '');
+    expect(parsed.error).toContain('22 file(s) could NOT be restored');
+    expect(parsed.error).toContain('... and 2 more');
+    expect(parsed.error.match(/\.rollback-failed\.bak/g)).toHaveLength(20);
+    // 没列出来的那 2 个，备份同样保留在磁盘上
+    const kept = readdirSync(join(dirRef.path, 'scripts')).filter(f => f.endsWith('.rollback-failed.bak'));
+    expect(kept).toHaveLength(22);
   });
 });
