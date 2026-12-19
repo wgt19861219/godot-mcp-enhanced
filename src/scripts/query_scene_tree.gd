@@ -4,7 +4,18 @@ extends SceneTree
 # Usage: godot --headless --path <project> --script query_scene_tree.gd <json_params>
 # Params: { "scene_path": "res://scenes/main.tscn", "max_depth": 5 }
 
+# 2026-12-19 待实测 B 修复：结果/错误标记每次调用由调用方随机生成，令牌经环境变量 GODOT_MCP_SPAWN_MARKER 传入。
+# _init() 的第一条语句就采用令牌：读完即擦——autoload 等 project code 要到 _init() 返回之后才初始化，读不到它。
+# 此前标记是写死的固定常量，autoload 打印一行同前缀的假结果就能替换返回值（调用方解析时后出现的行胜出）。
+# 没传令牌时（照上面的用法手工运行）退回固定标记。
+const _SPAWN_MARKER_ENV := "GODOT_MCP_SPAWN_MARKER"
+const _HEX_DIGITS := "0123456789abcdef"
+var _result_marker := "___MCP_RESULT___"
+var _error_marker := "___MCP_ERROR___"
+
+
 func _init():
+	_adopt_spawn_marker()
 	var args = OS.get_cmdline_args()
 	var script_index = args.find("--script")
 	if script_index == -1:
@@ -114,13 +125,28 @@ func _count_nodes(data: Dictionary) -> int:
 		count += _count_nodes(child)
 	return count
 
-# NOTE: Fixed markers ___MCP_RESULT___ / ___MCP_ERROR___ used because this script runs via
-# spawn (scene.ts), NOT executeGdscript(). Caller uses parseMcpScriptOutput() with fixed markers.
+# NOTE: 本脚本由调用方(scene.ts / validation.ts)直接 spawn,不经过 executeGdscript()。标记见顶部的
+# _adopt_spawn_marker 说明：调用方每次传随机令牌并按带令牌的标记解析；没传令牌时是固定标记（手工运行）。
 func _output_result(data: Dictionary) -> void:
-	print("___MCP_RESULT___" + JSON.stringify(data))
+	print(_result_marker + JSON.stringify(data))
 
 func _output_error(msg: String) -> void:
-	print("___MCP_ERROR___" + JSON.stringify({"success": false, "error": msg}))
+	print(_error_marker + JSON.stringify({"success": false, "error": msg}))
+
+
+func _adopt_spawn_marker() -> void:
+	var token := OS.get_environment(_SPAWN_MARKER_ENV)
+	if token.is_empty():
+		return
+	# 先擦再看：哪怕令牌不合形状，也不把它留在环境里
+	OS.set_environment(_SPAWN_MARKER_ENV, "")
+	if token.length() != 24:
+		return
+	for i in token.length():
+		if token[i] not in _HEX_DIGITS:
+			return
+	_result_marker = "___MCP_RESULT_" + token + "___"
+	_error_marker = "___MCP_ERROR_" + token + "___"
 
 
 # 2026-08-07 审查 P2 修复：scene_path traversal 过滤（对齐 godot_operations.gd:761 _sanitize_res_path）。

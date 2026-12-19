@@ -11,6 +11,7 @@ import { requireProjectPath } from '../../core/args-validation.js';
 import { resolveWithinRoot, normalizeUserProjectPath } from '../../core/path-utils.js';
 import { ensureDir } from '../../core/fs-atomic.js';
 import { parseMcpScriptOutput } from '../../core/config-parser.js';
+import { createSpawnMarker } from '../../core/spawn-marker.js';
 import { parseTscn, parseTscnSummary } from '../../tscn/tscn-parser.js';
 import { normalizeNodePath, opsErrorResult, sanitizeResPath } from '../shared.js';
 import { addNode, verifySceneTree } from '../../tscn/tscn-editor.js';
@@ -356,11 +357,13 @@ export async function handleTool(
       // M-3: 校验 scene_path 在项目内（防 ../ 逃逸读项目外 .tscn；inspect_node.gd 只补 res:// 前缀不防穿越）
       try { resolveWithinRoot(p, _snapScenePath); } catch { releaseShortRunningSlot(); return opsErrorResult('INVALID_PATH', 'scene_path contains path traversal'); }
       const params = { scene_path: _snapScenePath, max_depth: (args.max_depth as number) || 5 };
-      const result = await spawnGodot(godot, ['--headless', '--path', p, '--script', treeScript, JSON.stringify(params)]);
+      // 2026-12-19 待实测 B:标记每次调用随机生成,只认带令牌的结果行(项目代码打印的固定标记行不算数)
+      const treeMarker = createSpawnMarker();
+      const result = await spawnGodot(godot, ['--headless', '--path', p, '--script', treeScript, JSON.stringify(params)], { spawnMarker: treeMarker.token });
       releaseShortRunningSlot();
       if (result.timedOut) return textResult('query_scene_tree timed out after 60s');
       if (result.exitCode === -1 && result.stdout.startsWith('SPAWN_FAILED:')) return textResult(result.stdout);
-      return textResult(JSON.stringify(parseMcpScriptOutput(result.stdout, result.exitCode ?? 0), null, 2));
+      return textResult(JSON.stringify(parseMcpScriptOutput(result.stdout, result.exitCode ?? 0, treeMarker.resultMarker, treeMarker.errorMarker), null, 2));
     }
 
     case 'inspect_node': {
@@ -373,11 +376,12 @@ export async function handleTool(
       // M-3: 校验 scene_path 在项目内（防 ../ 逃逸读项目外 .tscn；inspect_node.gd 只补 res:// 前缀不防穿越）
       try { resolveWithinRoot(p, _inspScenePath); } catch { releaseShortRunningSlot(); return opsErrorResult('INVALID_PATH', 'scene_path contains path traversal'); }
       const params = { scene_path: _inspScenePath, node_path: args.node_path || 'root', max_depth: (args.max_depth as number) || 3, include_signals: args.include_signals !== false, include_properties: args.include_properties !== false };
-      const result = await spawnGodot(godot, ['--headless', '--path', p, '--script', inspectScript, JSON.stringify(params)]);
+      const inspMarker = createSpawnMarker();
+      const result = await spawnGodot(godot, ['--headless', '--path', p, '--script', inspectScript, JSON.stringify(params)], { spawnMarker: inspMarker.token });
       releaseShortRunningSlot();
       if (result.timedOut) return textResult('inspect_node timed out after 60s');
       if (result.exitCode === -1 && result.stdout.startsWith('SPAWN_FAILED:')) return textResult(result.stdout);
-      return textResult(JSON.stringify(parseMcpScriptOutput(result.stdout, result.exitCode ?? 0), null, 2));
+      return textResult(JSON.stringify(parseMcpScriptOutput(result.stdout, result.exitCode ?? 0, inspMarker.resultMarker, inspMarker.errorMarker), null, 2));
     }
 
     case 'batch_add_nodes': {

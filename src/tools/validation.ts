@@ -12,6 +12,7 @@ import { runDotnetBuild } from './shared/validation.js';
 import { requireProjectPath } from '../core/args-validation.js';
 import { resolveWithinRoot, normalizeUserProjectPath, relPathOf } from '../core/path-utils.js';
 import { parseMcpScriptOutput, parseGodotConfig } from '../core/config-parser.js';
+import { createSpawnMarker } from '../core/spawn-marker.js';
 import { checkVersionMismatch } from '../core/godot-finder.js';
 import { scanFiles } from '../core/file-scanner.js';
 import { analyzeOutput, type AnalysisResult, type AnalyzeOptions } from '../error-analyzer.js';
@@ -704,14 +705,16 @@ export async function handleTool(name: string, args: Record<string, unknown>, ct
           const scriptsDir = dirname(ctx.opsScript);
           const treeScript = join(scriptsDir, 'query_scene_tree.gd');
           if (existsSync(treeScript)) {
+            // 2026-12-19 待实测 B:与 scene 工具同口径——标记每次调用随机生成,只认带令牌的结果行
+            const treeMarker = createSpawnMarker();
             const treeSpawnResult = await spawnGodot(godot, [
                 '--headless', '--path', projectPath,
                 '--script', treeScript,
                 JSON.stringify({ scene_path: safeScene, max_depth: 3 }),
-              ], { timeoutMs: 30_000 });
+              ], { timeoutMs: 30_000, spawnMarker: treeMarker.token });
             const treeResult = treeSpawnResult.stdout;
             if (treeResult) {
-              (analysis as ExtendedAnalysisResult).scene_tree = parseMcpScriptOutput(treeResult, 0);
+              (analysis as ExtendedAnalysisResult).scene_tree = parseMcpScriptOutput(treeResult, 0, treeMarker.resultMarker, treeMarker.errorMarker);
             }
           }
         } catch (err) { getLogger().debug('validation', `capture scene tree: ${err instanceof Error ? err.message : err}`); }

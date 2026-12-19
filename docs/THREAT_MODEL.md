@@ -85,7 +85,7 @@ MCP client ──stdio──▶ enhanced server ──127.0.0.1:WS──▶ edit
 
 - **机制**:`src/gdscript-executor.ts:173-175`(`generateMarker`,`randomUUID()` 去掉连字符后取前 32 位十六进制,实际熵 122 位;2026-09-19 批 1 修正,此前只取 16 位、实际 64 位)、`:771-773`(每次执行生成结果与错误两个随机 marker `__MCP_<32hex>__` 并注入脚本,GDScript 必须真跑完 print 该 marker 包裹的结果)、`:627`(`parseMcpMarkers`,在 `:1039` 调用)校验。
 - **判定**:**accident guard + 弱对抗边界**。防 AI 注入的 GDScript 凭空 print 固定 marker 伪造成功输出(早期固定 marker 可伪造);随机 marker 后无法预知,只能真跑。
-- **已知限制**:① GDScript 通过 `get_script()` 反射读取被注入的 marker 字面量回放(理论可行,沙箱已拦 `.get_script` 但反射变种未必穷尽)。② **两个经 spawn 运行的自有脚本用固定标记**:`src/scripts/inspect_node.gd:183/186`、`src/scripts/query_scene_tree.gd:120/123` 输出 `___MCP_RESULT___` / `___MCP_ERROR___`(文件内 NOTE 记了原因),解析时后出现的标记行生效(`src/core/config-parser.ts:118` 起)。**2026-12-19 实测坐实**:临时项目的 autoload 在 `_enter_tree`、`_ready` 里各 print 一行带 `___MCP_RESULT___` 前缀的假结果,`inspect_node` 在 Godot 4.6.3 / 4.7.2 / 4.8 上都返回伪造的那条。影响面限于 `scene` 的 `inspect_node` 与 `query_scene_tree`(`run_and_verify` 的场景树捕获同源)这两个只读工具,`execute_gdscript` 不受影响。修法(未做):这两个脚本改成每次运行的随机标记,令牌经环境变量传入、读完即删。
+- **已知限制**:① GDScript 通过 `get_script()` 反射读取被注入的 marker 字面量回放(理论可行,沙箱已拦 `.get_script` 但反射变种未必穷尽)。② **两个经 spawn 运行的自有脚本曾用固定标记(2026-12-19 修复批已修)**:`src/scripts/inspect_node.gd`、`src/scripts/query_scene_tree.gd` 此前输出写死的 `___MCP_RESULT___` / `___MCP_ERROR___`,解析时后出现的标记行生效——临时项目的 autoload 在 `_ready` 里 print 一行同前缀的假结果,`inspect_node` 返回的就是伪造的那条(2026-12-19 实测,Godot 4.6.3 / 4.7.2 / 4.8 一致)。现在调用方每次调用生成 24 位十六进制令牌(96 位熵),经子进程环境变量 `GODOT_MCP_SPAWN_MARKER` 传入(`src/core/spawn-marker.ts`;`buildSafeEnv` 为它开了一个只放这一个键的选项,服务端安全开关照旧不下传);脚本在 `_init()` 的第一条语句读完即擦掉环境变量(两个脚本的 `_adopt_spawn_marker`),再用带令牌的标记输出——autoload 等 project code 要到 `_init()` 返回之后才初始化,读不到令牌;调用方只认带令牌的行(`src/tools/scene/index.ts` 的两处、`src/tools/validation.ts` 的场景树捕获)。**残余**:不传令牌时(有人照脚本头部注释手工运行)脚本退回固定标记;令牌在 `_init()` 之前存在于该进程的环境里,能赶在这之前运行并读取环境变量的代码(目前没有已知途径),或直接读进程内存的代码,仍可取得。
 
 ### 2.6 editor 鉴权(WebSocket secret + CR 握手 + 降级属主核验)★ localhost 强门控
 
@@ -155,7 +155,7 @@ MCP client ──stdio──▶ enhanced server ──127.0.0.1:WS──▶ edit
 6. **G2 PII 护栏盲区**(`EditorToolExecutor.ts:152,172,277,305,319`):多个 catch→return 透传 err.message,绕过主 catch classifyError。editor 模式错误含路径时 PII 外泄(deferred,见 G2 审查 I-1)。
 7. **措辞统一**:本文档统一称「防误操作层 / accident guard」(对齐 `gdscript-executor.ts:10-15` 文件头自述)。`path-utils.ts:280` 旧注释称「本地单用户信任场景的安全边界」措辞偏强,应以本文档为准。
 8. **web-gui 拒绝留痕覆盖边界**(批6,2026-09-19):业务路径 403(sessions/start、projects/add)已接审计,T9;但 file_save readonly 403(拦截在 body 解析前,无 projectPath)与认证层 401/403(Origin/token,无路径信息)仅 logger 留痕——无项目归属的安全事件机器级落条目价值低,裁决不做,留痕覆盖以业务路径为准。
-9. **spawn 脚本的输出标记是固定的(2026-12-19 实测)**:`inspect_node` 与 `query_scene_tree` 用固定标记 `___MCP_RESULT___` / `___MCP_ERROR___`,项目自己的代码(如 autoload)在 headless 进程里 print 一行同前缀内容就能替换返回值,Godot 4.6.3 / 4.7.2 / 4.8 上一致。影响面限于这两个只读工具;把它们的返回值当作「确为引擎产出」的证据时须知这一点。详见 §2.5 已知限制 ②。
+9. **spawn 脚本的输出标记(2026-12-19 实测坐实,同日修复批修复)**:`inspect_node` 与 `query_scene_tree` 曾用固定标记 `___MCP_RESULT___` / `___MCP_ERROR___`,项目自己的代码(如 autoload)在 headless 进程里 print 一行同前缀内容就能替换返回值。现在每次调用的令牌经环境变量传入、脚本读完即擦,调用方只认带令牌的行;残余面(手工运行时的固定标记、进程内存可读)见 §2.5 已知限制 ②。把它们的返回值当作「确为引擎产出」的证据时仍须知:这防的是项目代码的顺手伪造,不是对同一个进程里恶意代码的边界。
 
 ---
 
@@ -203,3 +203,4 @@ MCP client ──stdio──▶ enhanced server ──127.0.0.1:WS──▶ edit
 | 2026-09-19 | 批6(批5审查挂账 N-d/N-e 处置):新增 T9(web-gui 越权侦察留痕)与诚实边界第 8 条;bridge 端口解析新增显式覆盖入口 `GODOT_MCP_BRIDGE_PORT_OVERRIDE`(`bridge-client.ts:134`,测试注入先例对齐 REGISTRY_DIR,发现类信息不涉安全边界)。 |
 | 2026-12-08 | 同步 §2.6 / §2.7:补记 editor 与 bridge 通道的 challenge-response 握手、明文降级前 OS 端口监听进程属主核验(`src/core/port-listener-owner.ts`,Windows `TCP`+`TCPv6` 合并与 PID=0 拒、Linux `ss` 按行严检、fail-closed `PEER_UNVERIFIED`)以及同用户残余面与 `REQUIRE_CR_AUTH` 硬锁开关;新增 §2.11 记录 `release.yml` 接入无密钥 SLSA build provenance(`actions/attest@v4.2.2`)的验签方式与信任边界。 |
 | 2026-12-19 | 订正 §2.2、§2.4 与 §2.5 的行号(沙箱规则表与扫描函数现已在 `src/core/sandbox-scanner.ts`;确认令牌模块在 `src/core/guard.ts`;标记生成、注入与解析函数的现行位置;标记长度 `__MCP_<16hex>__` → `__MCP_<32hex>__`);§2.5 与诚实边界第 9 条补记两个 spawn 脚本用固定标记的实测结论(Godot 4.6.3 / 4.7.2 / 4.8 一致);新增 §5「已修复的问题」(7 笔,均与变更记录和 `git log` 对上),原 §5 / §6 顺延为 §6 / §7。本次只复核了 §2.2、§2.4 与 §2.5 三节的行号,其余各节未重核。 |
+| 2026-12-19 | 修复批:§2.5 已知限制 ② 与诚实边界第 9 条由「spawn 脚本用固定标记(未修)」改为已修——每次调用的令牌经环境变量 `GODOT_MCP_SPAWN_MARKER` 传入、脚本在 `_init()` 第一条语句读完即擦,调用方只认带令牌的行;写明残余面(手工运行时的固定标记、进程内存可读)。 |

@@ -32,6 +32,8 @@ export function spawnGodot(
     maxOutput?: number;
     killFn?: (proc: ChildProcess) => void;
     spawnKind?: SpawnKind;
+    /** 独立 spawn 脚本的每次调用令牌(经环境变量 GODOT_MCP_SPAWN_MARKER 传给脚本) */
+    spawnMarker?: string;
   },
 ): Promise<SpawnResult> {
   const {
@@ -39,11 +41,12 @@ export function spawnGodot(
     maxOutput = 100_000,
     killFn = (p: ChildProcess) => { if (!p.killed) forceKillTree(p); },
     spawnKind = 'headless',
+    spawnMarker,
   } = opts ?? {};
 
   // 2026-11-25 反馈: headless 工具进程默认注入 GODOT_TEST_MODE=1（外部设 0/false 可关），
   // 防 scene/validate 等带项目 autoload 启动的进程误触发登录首存写真实 user:// 存档
-  const env = buildSafeEnv({ defaultTestMode: true });
+  const env = buildSafeEnv({ defaultTestMode: true, spawnMarker });
 
   const admit = acquireLease(spawnKind, projectPathFromArgs(args));
   if ('denial' in admit) {

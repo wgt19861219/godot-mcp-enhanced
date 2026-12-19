@@ -15,6 +15,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 - **fix(validation): `analyze_error` 按报错原文给专属建议,编译错误后面的「加载失败」行不再重复计数(2026-12-19)**:拿 15 条 Godot 4.7.2 的真实报错逐条核对时发现五处:① 未定义标识符、参数太少、类型不符都归成「检查冒号、缩进、拼写」;② `null instance`、`previously freed` 没判成 `null_reference`;③ 越界、除零、已释放对象只有一句通用建议(原有的「参数太少」「下标越界」两条规则用的措辞引擎并不输出,从未命中);④ 编译错误后面那行 `Failed to load script … with error "Parse error"` 被当成第二条错误计数;⑤ 建议里有「..」双句号。现在:编译错误有一张按报错原文的对照表(未定义标识符、函数或成员不存在、参数太少或太多、类型不符的赋值与传参、推断不出类型、preload 文件不存在、类体里写语句),未定义的标识符是 autoload 或全局类名时判成 headless 限制;运行期错误补了空对象、已释放对象、除零、属性名拼错、节点找不到、文件打不开、JSON 解析失败七类,并把越界与文件找不到两条规则改成认引擎现行措辞;同一脚本前面已经记了解析错误时,「加载失败」那行不再计(只截到这一行时照旧算一条);通用句不再补出双句号。**行为变化**:同一段输出的错误条数可能比以前少(少了后果行),部分错误的 `type` 与 `suggestion` 文本变了;`file`、`line`、`function`、`snippet` 不变。新测试 `test/tools/error-analyzer-real-messages.test.ts` 里的报错行都是引擎原文。来源:2026-12-18《五仓库借鉴点定向深挖》待实测 E。
 
+- **fix(scene): `inspect_node`、`query_scene_tree` 的输出标记每次调用随机生成(2026-12-19)**:这两个脚本各自起一个 Godot 进程,此前输出用的是写死的固定标记 `___MCP_RESULT___` / `___MCP_ERROR___`,而调用方解析时「后出现的标记行生效」——项目里的 autoload 在脚本 `_init()` 返回之后才初始化,打印一行同前缀的假结果就能替换这两个只读工具的返回值(2026-12-19 实测坐实,Godot 4.6.3 / 4.7.2 / 4.8 一致;`execute_gdscript` 通道早已是每次随机,这两个脚本当时漏了)。现在调用方每次调用生成 24 位十六进制令牌,经子进程环境变量 `GODOT_MCP_SPAWN_MARKER` 传给脚本(`src/core/spawn-marker.ts`);脚本在 `_init()` 的第一条语句采用令牌并擦掉环境变量,autoload 读到的是空串,伪造行对不上带令牌的标记。覆盖 `scene` 的 `inspect_node`、`query_scene_tree` 与 `run_and_verify` 的场景树捕获三处调用点。不传令牌时(照脚本头部注释手工运行)退回固定标记,结果照常解析。残余面(这道防线防的是项目代码顺手伪造,不是同一个进程里的恶意代码)写在 `docs/THREAT_MODEL.md` §2.5。真引擎测试 `test/integration/spawn-marker-integration.test.ts` 用一个会打印伪造结果的 autoload 钉住。来源:2026-12-18《五仓库借鉴点定向深挖》待实测 B。
+
 
 ## [0.42.0] - 2026-12-19
 

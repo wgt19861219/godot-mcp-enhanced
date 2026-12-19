@@ -7,6 +7,7 @@ import { getLogger } from './logger.js';
 import { getErrorMessage } from '../types.js';
 import { safeRealPath } from './path-utils.js';
 import { InternalError } from './tool-errors.js';
+import { SPAWN_MARKER_ENV } from './spawn-marker.js';
 
 const execFileAsync = promisify(execFile);
 
@@ -571,6 +572,8 @@ const ENV_EXACT_PASSTHROUGH = ['GODOT_TEST_MODE'];
 export interface BuildSafeEnvOptions {
   /** 为 headless 工具进程默认注入 GODOT_TEST_MODE='1'（外部显式设 '0'/'false' 时关闭） */
   defaultTestMode?: boolean;
+  /** 独立 spawn 脚本(inspect_node / query_scene_tree)的每次调用令牌:只多传 GODOT_MCP_SPAWN_MARKER 这一个键 */
+  spawnMarker?: string;
 }
 
 export function buildSafeEnv(options?: BuildSafeEnvOptions): NodeJS.ProcessEnv {
@@ -590,6 +593,10 @@ export function buildSafeEnv(options?: BuildSafeEnvOptions): NodeJS.ProcessEnv {
     } else if (/^(0|false)$/i.test(raw.trim())) {
       delete godotMcpEnv.GODOT_TEST_MODE;
     }
+  }
+  // 2026-12-19 待实测 B:独立 spawn 脚本的每次调用令牌——窄口子,只此一键;服务端安全开关照旧不下传。
+  if (options?.spawnMarker) {
+    godotMcpEnv[SPAWN_MARKER_ENV] = options.spawnMarker;
   }
   return {
     PATH: process.env.PATH ?? '',
