@@ -23,11 +23,12 @@
 ## FLAKY-002 · vitest worker teardown 竞态
 
 - **首见**：2026-11-22（memory-guard 三期全量首跑，终审 Deferred #9）
-- **位置**：vitest worker teardown 阶段（非业务用例断言；具体 worker/用例归属三期会话不可考，**复发时补名**）
-- **现象**：全量跑偶发 worker teardown 报未捕获错误/句柄未关类失败，测试本体已过
+- **位置**：vitest worker teardown 阶段（非业务用例断言；具体 worker/用例归属三期会话不可考，**复发时补名**）；2026-12-19 复发时 vitest 把它归属到 `test/cli/init.test.ts`（报错段里的 "This error originated in … test file"），那个文件本身的用例都通过
+- **现象**：全量跑偶发 worker teardown 报未捕获错误/句柄未关类失败，测试本体已过。2026-12-19 的形态：汇总行多出 `Errors 1 error`，`Unhandled Rejection` 段是 `EnvironmentTeardownError: [vitest-worker]: Closing rpc while "onUserConsoleLog" was pending`——worker 收尾、关闭通道的时候还有一条控制台日志回调没处理完。vitest 的退出码因此是 1，用例 8595 条通过 / 104 条跳过 / 0 失败
 - **疑似机理**：fake timers / PowerShell 子进程 / 临时文件句柄在 worker 撤收时序里未完全释放（memory-guard 相关测试大量使用三者）
 - **处置倾向**：观察。teardown 失败不影响用例判定语义，优先级低
-- **复发记录**：（暂无）
+- **复发记录**：2026-12-19 推送前模拟 1 次（全新浅克隆，Godot 4.7.2，`--maxWorkers=2 --coverage`，冷缓存的首轮）；同一克隆同口径紧接着复跑，退出码 0（8595 条通过 / 104 条跳过）
+- **核查**：全量日志里 `grep -n "Unhandled"`；`Unhandled Rejection` 段下一行的 "This error originated in" 给出归属文件。退出码非 0 而 `Tests` 行是 0 失败时，先看这一段
 
 ## FLAKY-003 · qa「立即返回」计时断言与被 mock 的套件时长没有余量（已修复）
 
