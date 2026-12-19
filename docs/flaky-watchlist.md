@@ -105,3 +105,25 @@
 - **处置倾向**：遇到时先判断是不是环境问题（同一文件单独跑、看机器负载、看是否成批出现在建链接处），是就重跑，不往代码里追；连续两遍以上再查安全软件的拦截记录。可以考虑给建链接的测试辅助函数加一次有限重试（`EPERM` 时等 100 毫秒再试一次），未动手
 - **核查**：全量前先做预检——在临时目录里各建一次目录联接、文件符号链接、原子写并计时（任一步失败或超过 1 秒就不开跑）；出错后数 vitest `Failed Tests` 段里 `Error: EPERM … symlink` 的条数
 - **复发记录**：2026-12-18 全量 2 次（第一遍 56 条、第二遍 1 条；其间与之后的单跑均通过）
+
+## FLAKY-010 · inflight 孤儿记录两例在全量下偶发失败：条目数少 1 与连锁读到上一例残留（未修复）
+
+- **首见**：2026-12-19（分支 `worktree-post-push-review-fixes` 的树 `79eb0595`（已随变基改写为 `74a1f59f`），全新浅克隆里照 CI `check` 任务的全量，`--maxWorkers=2`，Godot 4.7.2；同一棵树的 Godot 4.8 全量通过）
+- **位置**：`test/p4-batch.test.ts`，用例「INF-L13: mark/clear 交错后文件始终完整可 parse,且无 .tmp 残留」（第 128 行）与「INF-a: mark 登记 → clear 移除 → 全空删文件」（第 141 行），同一 describe「P4-3: inflight 孤儿记录」
+- **现象**：INF-L13 报 `expected […] to have a length of 10 but got 9`（循环 10 轮 `ping`/`pong` 交错后 `pong` 只有 9 条）；INF-a 报 `expected 'pong' to be 'verify_delivery'`。全量 Duration 523 秒（同口径常见 370–430 秒），其余 548 个文件通过。失败后单跑本文件（Godot 4.7.2）3 次，每次 11 passed
+- **疑似机理**（读码可得，未做负载复现）：`src/core/inflight.ts` 的 `writeOwn` 是「写临时文件 + 改名」且把异常整个吞掉（best-effort，诊断设施不反噬主路径）；`markInflight` / `clearInflight` 都是「读文件 → 改数组 → 写回」。循环里只要有一次改名没成功（负载下刚写出的文件被别的程序短暂占住，与 FLAKY-009 第二遍全量里「`.tmp` 改名被拒」同类），那一轮的 `pong` 就静默丢失，下一轮 `clearInflight('ping')` 读到旧内容再写回，条目守恒被打破。INF-a 是连锁：INF-L13 在第 128 行断言失败后中止，第 130 行的 `clearAllInflight()` 没有执行，文件里留着上一例的 `pong`；INF-a 没有自清前置，`mark` 之后读到的首条就是它。已排除的两种解释：进程内异步写盘（实现全是同步 `fs` 调用）与跨进程互删共享目录（固定目录 `.tmp-inflight-test` 只有本文件使用，文件名带本进程 pid）
+- **与当次改动的关系**：当次只改了 `addons/godot_mcp_server/commands/command_helpers.gd`、`scene_commands.gd`、`test/gdscript-unit.test.ts` 与文档；`src/core/inflight.ts`、`src/GodotServer.ts`、`src/core/ToolDispatcher.ts`、`test/p4-batch.test.ts` 在该分支的 5 笔与同期并入 master 的 12 笔里都没有改动
+- **处置倾向**：未动手。可选的修法有三处，各有取舍：`writeOwn` 改名被拒时有限重试一次；或失败时至少往 stderr 报一行，别静默；`INF-a` 加 `clearAllInflight()` 前置，避免被上一例拖连
+- **核查**：单跑 `npx vitest run test/p4-batch.test.ts`；实现 `grep -n "renameSync\|rmSync" src/core/inflight.ts`；全量复现时 `grep -n "toHaveLength(10)\|toBe('verify_delivery')" test/p4-batch.test.ts` 取断言位置
+- **复发记录**：2026-12-19 全量 1 次；同一会话其后在树 `74a1f59f` 上的两轮全新克隆全量里本文件通过
+
+## FLAKY-011 · `gdscript-unit` 的第一个用例在全新克隆的全量下 10 秒超时（未修复）
+
+- **首见**：2026-12-19（分支 `worktree-post-push-review-fixes` 的树 `74a1f59f`，全新浅克隆里照 CI `check` 任务的全量，`--maxWorkers=2`，Godot 4.7.2；紧挨在前的是同一棵树的 Godot 4.8 全量，通过；之后机器负载 10% 时的第三轮全新克隆全量也通过）
+- **位置**：`test/gdscript-unit.test.ts`，用例「values_equal: 同类型直接 ==」（describe「CommandHelpers 纯函数行为测试」的第一个用例），本文件里最早起 headless Godot 进程的用例
+- **现象**：`Error: Test timed out in 10000ms.`，用例耗时 10014ms；同文件后面的用例（含 `has_path_traversal` 的与三条 `validate_save_path` 回归）都通过。全量 Duration 486 秒（同口径常见 370–430 秒），其余 555 个文件通过。失败后单跑本文件（Godot 4.7.2）18 passed / 1 skipped，7 秒
+- **疑似机理**（推断，未做负载复现）：这个 describe 的用例没有设自己的超时，共用 `vitest.config.ts` 的默认 10 秒；每次用例都经 `executeGdscript` 起一个 headless Godot 进程，到 `gdscript-check` 夹具上跑脚本。全新克隆里夹具刚由 `test/global-setup.ts` 拷进去，本文件第一个起引擎的用例要吃冷启动的全价，机器负载一高就越线。同文件后面三条 `validate_save_path` 用例写明了 `60_000` 的超时，前面这批纯函数用例没有
+- **与当次改动的关系**：当次在本文件只追加了用例（排在失败用例之后），没有改它的代码与夹具；同一棵树的 Godot 4.8 全量里本文件通过
+- **处置倾向**：未动手。可选：给这个 describe 的用例显式的超时预算（照同文件后面 `60_000` 的写法），或把建导入缓存提到 `beforeAll` 一次做完
+- **核查**：单跑 `GODOT_PATH=<4.7.2> npx vitest run test/gdscript-unit.test.ts`；超时 `grep -n "testTimeout" vitest.config.ts`；全量复现时在 `Failed Tests` 段里找 `values_equal: 同类型直接 ==`
+- **复发记录**：2026-12-19 全量 1 次
