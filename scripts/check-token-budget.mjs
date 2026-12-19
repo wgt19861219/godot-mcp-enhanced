@@ -7,6 +7,7 @@
 // 用法：node scripts/check-token-budget.mjs
 // 退出码：0=无 error（可能有 warn），1=有 error
 
+import { Buffer } from 'node:buffer';
 import { readFileSync } from 'node:fs';
 import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -55,6 +56,11 @@ export const THRESHOLDS = {
   // 预计 ~114.7KB 越 112 旧线(余量仅 312B)——同前例接受水位,warn 线校准至 113*1024;
   // error 120KiB 硬线不动。回弹语义保留。
   totalSum:      { warn: 113 * 1024, error: 120 * 1024 },
+  // 会话开始占用(2026-12-19,五仓库借鉴点定向深挖 第 1 条):带 anthropic/alwaysLoad 的工具定义不经
+  // 工具检索直接进上下文,其余工具在支持工具检索的客户端里以名字占位。首录实测 3621B
+  // (godot_get_context 2703B + 其余 45 个工具名 918B),按「实测向上取整到 KiB 再加 1KiB」给 warn
+  // 5120B;error 10240B。回弹语义同上:越过 warn 即警。口径见 sessionStartBytes。
+  sessionStart:  { warn: 5120,        error: 10240 },
 };
 
 /** @typedef {{name:string,size:{descBytes:number,schemaBytes:number,totalBytes:number}}} CapLike */
@@ -87,6 +93,24 @@ export function checkBudget(caps) {
   return { warnings, errors, sum };
 }
 
+/**
+ * 会话开始占用:带 alwaysLoad 的工具定义字节数(totalBytes 之和)+ 其余每个工具名字占的字节数
+ * (紧凑 JSON `{"name":"…"}` 的字节数加 1 个分隔符)。caps 为能力矩阵里的工具,alwaysLoaded 为
+ * 其中带 alwaysLoad 的工具名集合。
+ * @param {CapLike[]} caps
+ * @param {Set<string>} alwaysLoaded
+ * @returns {number}
+ */
+export function sessionStartBytes(caps, alwaysLoaded) {
+  let bytes = 0;
+  for (const cap of caps) {
+    bytes += alwaysLoaded.has(cap.name)
+      ? cap.size.totalBytes
+      : Buffer.byteLength(JSON.stringify({ name: cap.name })) + 1;
+  }
+  return bytes;
+}
+
 async function main() {
   const projectRoot = join(dirname(fileURLToPath(import.meta.url)), '..');
   const matrixPath = join(projectRoot, 'docs', 'capability-matrix.json');
@@ -102,7 +126,11 @@ async function main() {
   }
   // 审查 Nit-3 清偿:await 而非 fire-and-forget——error 路径的 process.exit(1) 可能先于
   // dynamic import 完成,per-profile 输出会被截断丢失。main 由此改 async,尾部顶层 await。
-  await printProfileExposure(projectRoot, tools);
+  const maxSessionStart = await printProfileExposure(projectRoot, tools);
+  if (maxSessionStart !== null) {
+    if (maxSessionStart >= THRESHOLDS.sessionStart.error) errors.push(`session-start ${maxSessionStart}B ≥ error ${THRESHOLDS.sessionStart.error}B`);
+    else if (maxSessionStart >= THRESHOLDS.sessionStart.warn) warnings.push(`session-start ${maxSessionStart}B ≥ warn ${THRESHOLDS.sessionStart.warn}B`);
+  }
 
   for (const w of warnings) console.warn('[token-budget] WARN: ' + w);
   for (const e of errors) console.error('[token-budget] ERROR: ' + e);
@@ -128,9 +156,12 @@ async function printProfileExposure(projectRoot, tools) {
     registry = await import(`file://${join(projectRoot, 'build', 'core', 'tool-registry.js').replace(/\\/g, '/')}`);
   } catch {
     console.log('[token-budget] per-profile: 跳过(build/core/tool-registry.js 不存在,先 npm run build)');
-    return;
+    return null;
   }
   const byName = new Map(tools.map(t => [t.name, t.size.totalBytes]));
+  // 会话开始占用(2026-12-19):alwaysLoad 工具定义 + 其余工具名;清单取自 build 产物的 SESSION_START_TOOLS。
+  const alwaysLoaded = new Set(registry.SESSION_START_TOOLS ?? []);
+  let maxSessionStart = 0;
   console.log('[token-budget] per-profile 暴露量(仅注册模块工具,内联工具按 0B):');
   for (const [profile, groups] of Object.entries(registry.PROFILES)) {
     const toolNames = registry.expandGroups(groups);
@@ -138,7 +169,12 @@ async function printProfileExposure(projectRoot, tools) {
     for (const n of toolNames) bytes += byName.get(n) ?? 0;
     const known = [...toolNames].filter(n => byName.has(n)).length;
     console.log('  %s %dB (~%d tokens), %d 工具(组: %s)', profile.padEnd(10), bytes, Math.round(bytes / 4), known, groups.join(','));
+    // 只有进了该 profile 的 alwaysLoad 工具才按定义计,不在 profile 里的按名字计
+    const start = sessionStartBytes(tools, new Set([...toolNames].filter(n => alwaysLoaded.has(n))));
+    maxSessionStart = Math.max(maxSessionStart, start);
+    console.log('  %s 会话开始占用 %dB (~%d tokens)', profile.padEnd(10), start, Math.round(start / 4));
   }
+  return maxSessionStart;
 }
 
 await main();

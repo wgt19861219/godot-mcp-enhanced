@@ -16,6 +16,7 @@
 ## Global Constraints
 
 - 简体中文回复、注释、文档；commit 的 type 前缀英文，subject ≤ 40 汉字、祈使句、不加句号。
+- **执行偏差（以本行为准）**：Task 1 的「未知组名」改成在 `resolveProfile` 内回退 `minimal` 并告警（不改 `ToolDispatcher`）；Task 4 的 `INSTANCE_NOT_SELECTED` 报文里，多候选时 `suggestion` 逐个列出「项目名(id=…)」，候选判定的第 ③ 条只在「从没选过」时适用。
 - 不手改 `build/`、`docs/capability-matrix.*`、`package-lock.json`（锁文件只让 npm 改）。
 - 提交前 `npm run lint` → `npm run build` → `npm test` 全绿。全量测试在 Godot 4.7.2 与 4.8 各跑一遍：`GODOT_PATH=D:/godot/Godot_v4.7.2-stable_win64_console.exe`（4.8 同名替换）加 `--maxWorkers=2`，前台跑，开跑前先过 `C:\Users\wgt\AppData\Local\Temp\comp-20261218\preflight-symlink.mjs`。
 - 只在分支 `feat/small-borrowings-2026-12-19` 上提交；不合并不推送不发版。

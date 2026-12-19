@@ -48,6 +48,7 @@ import { setOnGroupsChanged, setConnectionStatusProvider, setReconnectEditor, bu
 import { setGetContextConnectionProvider, setEditorSceneProvider } from './tools/get-context.js';
 import { InstanceManager, buildInstanceInfo } from './core/instance-manager.js';
 import { InstanceRouter, buildNoSelectionResult, type RouterDependencies } from './core/instance-router.js';
+import { gateAnthropicToolMeta, resolveRequestProtocolVersion } from './core/tool-meta-gate.js';
 import { setInstanceManager, setInstanceRouter } from './tools/instance-tools.js';
 import { cancelAndAwaitWorkingRun, getRun, listRuns, requestCancel, setTerminalNotifier } from './tools/qa/registry.js';
 import { toWireTask, toTaskPayload, assertTaskWire } from './tools/qa/task-view.js';
@@ -284,12 +285,15 @@ export class GodotServer {
     });
     this.dispatcher = dispatcher;
 
-    this.server.setRequestHandler('tools/list', async () => {
+    this.server.setRequestHandler('tools/list', async (_request, ctx) => {
       // CMP-16-B (2026-08-08): merge 动态工具(live schema 从 editor addon 拉取)。
       // 静态工具先过滤(getFilteredTools),再追加动态工具(经 isToolAllowed 在调用层放行)。
       const staticTools = dispatcher.getFilteredTools();
       const dynamicTools = await mergeDynamicTools(staticTools);
-      return { tools: [...staticTools, ...dynamicTools] };
+      // 2026-12-19:`anthropic/` 前缀的 meta 只发给协商到 2025-06-18 及以后的客户端——
+      // 协商不到或更旧时剥掉,那些客户端拿到的清单与不加时一致(见 src/core/tool-meta-gate.ts)。
+      const protocolVersion = resolveRequestProtocolVersion(this.server, ctx);
+      return { tools: gateAnthropicToolMeta([...staticTools, ...dynamicTools], protocolVersion) };
     });
 
     this.server.setRequestHandler('tools/call', (request, ctx) =>

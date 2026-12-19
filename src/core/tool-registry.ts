@@ -239,6 +239,12 @@ export function expandGroups(groups: string[]): Set<string> {
  *  7 个预设都含 core 组,不经这条规则。 */
 export const BOOTSTRAP_TOOLS: ReadonlySet<string> = new Set(['help', 'godot_get_context', 'manage_tools', 'confirm_and_execute']);
 
+/** 会话开始就占用上下文的工具——工具定义带 `_meta["anthropic/alwaysLoad"]`(见 src/core/tool-meta-gate.ts)。
+ *  core 不能 import tools,所以这里是一份手写清单;与工具定义的一致性由测试钉住
+ *  (test/core/tool-meta-gate.test.ts)。体积门禁脚本(scripts/check-token-budget.mjs)按它统计
+ *  「会话开始占用」。每多列一个,支持它的客户端每个会话都要为它多付一份定义的上下文。 */
+export const SESSION_START_TOOLS: ReadonlySet<string> = new Set(['godot_get_context']);
+
 /** Resolve a profile name (or comma-separated group list) to a Set of tool names. */
 export function resolveProfile(profile: string): Set<string> {
   // Check if it's a known profile name

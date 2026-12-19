@@ -50,6 +50,9 @@ export function getToolDefinitions(): Tool[] {
   return [{
     name: 'godot_get_context',
     description: '一次返回会话全景（模式/项目/连接/场景快照/最近调用统计/工具组/推荐 workflow/规则/性能/内存治理面板 memory/server 进程身份 version/startedAt/pid），减少反复探路。headless 模式 scene=null。',
+    // 2026-12-19(五仓库借鉴点定向深挖 第 1 条):只加 Anthropic 这一个键,理由见 src/core/tool-meta-gate.ts。
+    // 发出去之前按协商到的协议版本过门(GodotServer 的 tools/list 处理函数),旧客户端看不到它。
+    _meta: { 'anthropic/alwaysLoad': true },
     inputSchema: {
       type: 'object' as const,
       properties: {
