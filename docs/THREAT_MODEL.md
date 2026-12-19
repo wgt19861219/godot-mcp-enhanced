@@ -65,9 +65,9 @@ MCP client ──stdio──▶ enhanced server ──127.0.0.1:WS──▶ edit
 
 ### 2.2 GDScript 注入防御(blacklist sandbox)
 
-- **机制**:`src/gdscript-executor.ts:46-108`(`DANGEROUS_PATTERNS`)、`:421-465`(`scanGdscriptSandbox`)、`:196-249`(字符串拼接绕过检测 + `%` 格式化)。覆盖 OS.execute/kill、FileAccess.WRITE、Engine/ClassDB 反射、JavaScriptBridge.eval、str2var/bytes2var、网络回连(WebSocketPeer/HTTPClient,2026-08-07 加)等。双 opt-in 旁路(`:1054-1055`:`UNRESTRICTED` 且 `DISABLE_SAFETY`/`ALLOW_UNSAFE`)。
-- **判定**:**accident guard**。文件头自述(`:10-15`):「blacklist to catch accidental misuse, NOT a security boundary — GDScript is Turing-complete so regex cannot exhaustively block indirect/reflection bypasses」。
-- **已知绕过**(`:33-44` 列举):① 变量间址 `var cmd="OS"; cmd+".execute"`;② `Expression.execute` 计算串;③ `.call()` 非字面量首参;④ `ClassDB.class_call/class_set_property` 反射。
+- **机制**:`src/core/sandbox-scanner.ts:38` 起(`DANGEROUS_PATTERNS`)、`:465`(`scanGdscriptSandbox`)、`:240`(`detectStringConcatBypass`,字符串拼接绕过检测 + `%` 格式化)。覆盖 OS.execute/kill、FileAccess.WRITE、Engine/ClassDB 反射、JavaScriptBridge.eval、str2var/bytes2var、网络回连(WebSocketPeer/HTTPClient,2026-08-07 加)等。双 opt-in 旁路(`src/gdscript-executor.ts:718-722`:`UNRESTRICTED` 且 `DISABLE_SAFETY`/`ALLOW_UNSAFE`)。
+- **判定**:**accident guard**。文件头自述(`src/gdscript-executor.ts:11-13`):「blacklist to catch accidental misuse, NOT a security boundary — GDScript is Turing-complete so regex cannot exhaustively block indirect/reflection bypasses」。
+- **已知绕过**(`src/core/sandbox-scanner.ts:23` 起列举):① 变量间址 `var cmd="OS"; cmd+".execute"`;② `Expression.execute` 计算串;③ `.call()` 非字面量首参;④ `ClassDB.class_call/class_set_property` 反射。
 
 ### 2.3 bpy(Blender)注入防御
 
@@ -83,9 +83,9 @@ MCP client ──stdio──▶ enhanced server ──127.0.0.1:WS──▶ edit
 
 ### 2.5 输出标记防伪造(per-execution random marker)
 
-- **机制**:`src/gdscript-executor.ts:548-559`(`generateMarker`,122 bits crypto.randomUUID)、`:1104-1138`(每次执行注入随机 marker `__MCP_<16hex>__`,GDScript 必须真跑完 print 该 marker 包裹的结果)、`:973`(parseMcpMarkers 校验)。
+- **机制**:`src/gdscript-executor.ts:173-175`(`generateMarker`,`randomUUID()` 去掉连字符后取前 32 位十六进制,实际熵 122 位;2026-09-19 批 1 修正,此前只取 16 位、实际 64 位)、`:771-773`(每次执行生成结果与错误两个随机 marker `__MCP_<32hex>__` 并注入脚本,GDScript 必须真跑完 print 该 marker 包裹的结果)、`:627`(`parseMcpMarkers`,在 `:1039` 调用)校验。
 - **判定**:**accident guard + 弱对抗边界**。防 AI 注入的 GDScript 凭空 print 固定 marker 伪造成功输出(早期固定 marker 可伪造);随机 marker 后无法预知,只能真跑。
-- **已知限制**:GDScript 通过 `get_script()` 反射读取被注入的 marker 字面量回放(理论可行,沙箱已拦 `.get_script` 但反射变种未必穷尽)。
+- **已知限制**:① GDScript 通过 `get_script()` 反射读取被注入的 marker 字面量回放(理论可行,沙箱已拦 `.get_script` 但反射变种未必穷尽)。② **两个经 spawn 运行的自有脚本用固定标记**:`src/scripts/inspect_node.gd:183/186`、`src/scripts/query_scene_tree.gd:120/123` 输出 `___MCP_RESULT___` / `___MCP_ERROR___`(文件内 NOTE 记了原因),解析时后出现的标记行生效(`src/core/config-parser.ts:118` 起)。**2026-12-19 实测坐实**:临时项目的 autoload 在 `_enter_tree`、`_ready` 里各 print 一行带 `___MCP_RESULT___` 前缀的假结果,`inspect_node` 在 Godot 4.6.3 / 4.7.2 / 4.8 上都返回伪造的那条。影响面限于 `scene` 的 `inspect_node` 与 `query_scene_tree`(`run_and_verify` 的场景树捕获同源)这两个只读工具,`execute_gdscript` 不受影响。修法(未做):这两个脚本改成每次运行的随机标记,令牌经环境变量传入、读完即删。
 
 ### 2.6 editor 鉴权(WebSocket secret + CR 握手 + 降级属主核验)★ localhost 强门控
 
@@ -155,10 +155,27 @@ MCP client ──stdio──▶ enhanced server ──127.0.0.1:WS──▶ edit
 6. **G2 PII 护栏盲区**(`EditorToolExecutor.ts:152,172,277,305,319`):多个 catch→return 透传 err.message,绕过主 catch classifyError。editor 模式错误含路径时 PII 外泄(deferred,见 G2 审查 I-1)。
 7. **措辞统一**:本文档统一称「防误操作层 / accident guard」(对齐 `gdscript-executor.ts:10-15` 文件头自述)。`path-utils.ts:280` 旧注释称「本地单用户信任场景的安全边界」措辞偏强,应以本文档为准。
 8. **web-gui 拒绝留痕覆盖边界**(批6,2026-09-19):业务路径 403(sessions/start、projects/add)已接审计,T9;但 file_save readonly 403(拦截在 body 解析前,无 projectPath)与认证层 401/403(Origin/token,无路径信息)仅 logger 留痕——无项目归属的安全事件机器级落条目价值低,裁决不做,留痕覆盖以业务路径为准。
+9. **spawn 脚本的输出标记是固定的(2026-12-19 实测)**:`inspect_node` 与 `query_scene_tree` 用固定标记 `___MCP_RESULT___` / `___MCP_ERROR___`,项目自己的代码(如 autoload)在 headless 进程里 print 一行同前缀内容就能替换返回值,Godot 4.6.3 / 4.7.2 / 4.8 上一致。影响面限于这两个只读工具;把它们的返回值当作「确为引擎产出」的证据时须知这一点。详见 §2.5 已知限制 ②。
 
 ---
 
-## 5. 推荐部署场景
+## 5. 已修复的问题(Fixed Issues)
+
+只收变更记录与 `git log` 能对上的安全修复(版本段日期不早于提交日期、内容一致);对不上的不收。
+
+| 修复版本(日期) | 提交 | 原来错在哪 | 怎么修 | 谁发现 |
+|---|---|---|---|---|
+| 0.32.10(2026-08-21) | `9aba472b` | zip 解压的条目名可以带 NTFS 交替数据流,`foo.txt:ads` 落盘成隐藏流 | `assertSafeEntryName` 拒绝基名含 `:`(§2.1.1) | 2026-08-20 专项审查批 4 |
+| 0.33.9(2026-09-22) | `bc58f76d` | 输出标记只取 16 位十六进制,实际熵 64 位,注释却写 122 位 | 改取 32 位,实际 122 位(§2.5) | 五维安全评估(安全加固批 1) |
+| 0.33.9(2026-09-22) | `08693f13` | editor 鉴权把明文 secret 发上本机 WebSocket | 改 challenge-response:`auth_begin` 取 challenge,回 HMAC-SHA256 proof,恒时比较(§2.6) | 评估 H3 |
+| 0.33.9(2026-09-22) | `9f0b459e` | 上一条合入后的真机缺陷:恒时比较硬编码 `SECRET_LEN=32`,合法 proof 恒被拒 | 恒时比较修正,随批 3 同日合入 | 批 3 真机首测 |
+| 0.33.9(2026-09-22) | `c2fa9e95` | `auth_proof` 响应不看 `authenticated` 字段的真伪;明文降级被诱导一次后终身记忆 | `authenticated` 非 truthy 即失败;降级记忆 10 分钟过期 | 安全加固批 4 评估 |
+| 0.36.0(2026-10-23) | `480abd7e` | 动态工具的确认风险按工具名解析,不是按实际 action | 按实际 action 解析,`actions` 表缺项按有风险处理(§2.4) | 审查项 C-1 |
+| 0.41.4(2026-12-08) | `e795788e`、`f7b99287` | 对端对 `auth_begin` 回一个 JSON-RPC error 就能收到明文 secret | 发明文前核验端口监听进程属于当前 OS 用户;同日二次审查补 Windows IPv6 与 Linux `ss` 边界(§2.6 / §2.7) | 2026-12-07 竞品综述;二次审查 |
+
+---
+
+## 6. 推荐部署场景
 
 | 场景 | 配置 | 安全度 |
 |---|---|---|
@@ -169,12 +186,12 @@ MCP client ──stdio──▶ enhanced server ──127.0.0.1:WS──▶ edit
 
 ---
 
-## 6. 引用
+## 7. 引用
 
 - **AGENTS.md「安全体系」段**:诚实边界声明(防误操作层,真隔离用容器/VM)
 - **各层 file:line**:见 §2 各层(全部实测)
 - **satellite `docs/architecture.md`「Security posture」**:格式参考(简洁「accident guard, not a security boundary」声明)
-- **代码诚实注释**:`gdscript-executor.ts:10-15/33-44`、`bpy-sandbox.ts:3/52-53`、`path-utils.ts:154-156`、`guard.ts:111-117`、`websocket_server.gd:52-54`
+- **代码诚实注释**:`gdscript-executor.ts:10-15`、`src/core/sandbox-scanner.ts:23`、`bpy-sandbox.ts:3/52-53`、`path-utils.ts:154-156`、`guard.ts:111-117`、`websocket_server.gd:52-54`
 
 ---
 
@@ -185,3 +202,4 @@ MCP client ──stdio──▶ enhanced server ──127.0.0.1:WS──▶ edit
 | 2026-08-13 | 初版(G8 速赢批),10 层防护实测声明 + 诚实限制。纠正附录 C「game bridge 无鉴权」误判(实测有完整鉴权)。 |
 | 2026-09-19 | 批6(批5审查挂账 N-d/N-e 处置):新增 T9(web-gui 越权侦察留痕)与诚实边界第 8 条;bridge 端口解析新增显式覆盖入口 `GODOT_MCP_BRIDGE_PORT_OVERRIDE`(`bridge-client.ts:134`,测试注入先例对齐 REGISTRY_DIR,发现类信息不涉安全边界)。 |
 | 2026-12-08 | 同步 §2.6 / §2.7:补记 editor 与 bridge 通道的 challenge-response 握手、明文降级前 OS 端口监听进程属主核验(`src/core/port-listener-owner.ts`,Windows `TCP`+`TCPv6` 合并与 PID=0 拒、Linux `ss` 按行严检、fail-closed `PEER_UNVERIFIED`)以及同用户残余面与 `REQUIRE_CR_AUTH` 硬锁开关;新增 §2.11 记录 `release.yml` 接入无密钥 SLSA build provenance(`actions/attest@v4.2.2`)的验签方式与信任边界。 |
+| 2026-12-19 | 订正 §2.2 与 §2.5 的行号(沙箱规则表与扫描函数现已在 `src/core/sandbox-scanner.ts`;标记生成、注入与解析函数的现行位置;标记长度 `__MCP_<16hex>__` → `__MCP_<32hex>__`);§2.5 与诚实边界第 9 条补记两个 spawn 脚本用固定标记的实测结论(Godot 4.6.3 / 4.7.2 / 4.8 一致);新增 §5「已修复的问题」(7 笔,均与变更记录和 `git log` 对上),原 §5 / §6 顺延为 §6 / §7。本次只复核了 §2.2 与 §2.5 两节的行号,其余各节未重核。 |
