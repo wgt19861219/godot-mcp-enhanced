@@ -46,8 +46,17 @@ static func find_node(root: Node, path: String) -> Node:
 ## Check for path traversal (`..` segments) in a resource path.
 ## C-1 / IMP-2-CONSISTENCY: 共享段级 `..` 阻断,被 scene_commands 与 ui_commands 复用,
 ## 保持防御深度一致(与 godot_operations._sanitize_res_path 对齐)。单一实现消除重复。
+## 2026-12-19 推送后审查修复:先把反斜杠归一成 `/` 再判。此前只认正斜杠形式,`res://..\evil.tscn`
+## 这类 Windows 风格写法被放行(经 MCP 的调用有 TS 侧 resolveWithinRoot 拦着,直连插件 WebSocket 的
+## 客户端没有这层);headless 侧 _sanitize_res_path 一直是先归一再处理段。
 static func has_path_traversal(p: String) -> bool:
-	return "/../" in p or p.begins_with("../") or p.ends_with("/..") or p == ".."
+	var normalized: String = p.replace("\\", "/")
+	return (
+		"/../" in normalized
+		or normalized.begins_with("../")
+		or normalized.ends_with("/..")
+		or normalized == ".."
+	)
 
 
 ## B7: 原子化资源写——tmp+rename 防超时 kill 落在 save 中途产半截损坏 .tres/.tscn 阻塞项目加载。

@@ -137,6 +137,34 @@ describe.skipIf(!hasGodot)('CommandHelpers 纯函数行为测试（报告③阶�
     expect(out(result, 'only')).toBe('true');
     expect(out(result, 'clean')).toBe('false');
   });
+
+  // 2026-12-19 推送后审查修复(独立审查发现的既有缺口):反斜杠形式的 .. 此前被放行,
+  // res://..\evil.tscn 这类写法在 GDScript 侧守卫下能过。修复前本条为红
+  // (Godot 4.7.2 实测,断言停在第一项:bs_mid 实际输出 false)。
+  it('has_path_traversal: 反斜杠形式的 .. 也算(先归一再判)', async () => {
+    const result = await executeGdscript({
+      godotPath: GODOT_PATH,
+      projectPath: CHECK_PROJECT,
+      timeout: 30,
+      code: [
+        '_mcp_output("bs_mid", str(CommandHelpers.has_path_traversal("res://a\\\\..\\\\b")))',
+        '_mcp_output("bs_prefix", str(CommandHelpers.has_path_traversal("..\\\\etc")))',
+        '_mcp_output("bs_suffix", str(CommandHelpers.has_path_traversal("res://a\\\\..")))',
+        '_mcp_output("mixed", str(CommandHelpers.has_path_traversal("res://a/..\\\\b")))',
+        // 对照:有反斜杠但没有 .. 段、连续点号不是 .. 段,都不得误判
+        '_mcp_output("bs_clean", str(CommandHelpers.has_path_traversal("res://a\\\\b.gd")))',
+        '_mcp_output("dots", str(CommandHelpers.has_path_traversal("res://a..b/c...gd")))',
+        '_mcp_done()',
+      ].join('\n'),
+    });
+    expect(result.run_success, 'raw:' + result.raw_output).toBe(true);
+    expect(out(result, 'bs_mid'), '中段').toBe('true');
+    expect(out(result, 'bs_prefix'), '前缀').toBe('true');
+    expect(out(result, 'bs_suffix'), '后缀').toBe('true');
+    expect(out(result, 'mixed'), '混合分隔符').toBe('true');
+    expect(out(result, 'bs_clean'), '反斜杠但无 ..').toBe('false');
+    expect(out(result, 'dots'), '连续点号').toBe('false');
+  });
 });
 
 // ─── Task A(2026-09-17 架构审查 H-1/H-2): mcp_bridge 参数守卫行为测试 ──────────
@@ -320,6 +348,8 @@ describe.skipIf(!hasGodot)('save_scene 路径守卫 validate_save_path', () => {
       '_mcp_output("dotdot", "error" if r.has("error") else str(r.get("path", "")))',
       'r = guard.validate_save_path(root.substr(0, root.length() - 1) + "\\\\..\\\\outside.tscn")',
       '_mcp_output("backslash_dotdot", "error" if r.has("error") else str(r.get("path", "")))',
+      'r = guard.validate_save_path("res://..\\\\evil.tscn")',
+      '_mcp_output("res_backslash_dotdot", "error" if r.has("error") else str(r.get("path", "")))',
       '_mcp_done()',
     ].join('\n'),
   });
@@ -344,8 +374,11 @@ describe.skipIf(!hasGodot)('save_scene 路径守卫 validate_save_path', () => {
     expect(result.run_success, 'raw:' + result.raw_output).toBe(true);
     expect(out(result, 'outside')).toBe('error');
     expect(out(result, 'dotdot')).toBe('error');
-    // 反斜杠形式的 .. 不被 has_path_traversal 识别,归一成正斜杠后才显形——回落分支必须复查
+    // 反斜杠形式的 ..(项目内绝对路径):回落分支先把反斜杠归一,这里锁住归一后的复查
     expect(out(result, 'backslash_dotdot'), '反斜杠形式的 ..').toBe('error');
+    // res:// 开头 + 反斜杠 ..:以 res:// 开头,不经过回落分支,靠 has_path_traversal 自己识别
+    // (2026-12-19 推送后审查修复:此前在函数开头就以 res:// 放行,修复前本项为红)
+    expect(out(result, 'res_backslash_dotdot'), 'res:// 开头的反斜杠 ..').toBe('error');
   }, 60_000);
 });
 

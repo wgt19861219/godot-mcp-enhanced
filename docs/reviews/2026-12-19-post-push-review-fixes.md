@@ -57,7 +57,8 @@
 - 审查说法:`res://..\..\evil.tscn` 在 GDScript 侧放行.TS 侧 `resolveWithinRoot`(`src/core/path-utils.ts`)先把 `\` 归一成 `/` 再逐段查 `..`,经 TS 校验的路径是安全的.本次新增的 Windows 回落分支不会让它变糟,理由是回落在 `has_path_traversal` 之后,生成的路径一定以 `res://` 字面开头.GDScript 兼容审查的核对项「`..` 穿越」得出同样的结论,认为注释里「这里没有穿越面」的声明成立.
 - 复核:前半属实,**「不会让它变糟」不成立**.回落分支先把候选路径里的反斜杠归一成 `/` 再拼到 `res://` 后面,而 `has_path_traversal` 的检查在归一之前——`proj\..\x` 这类写法归一之后才显形,会拼出带 `..` 的 `res://` 路径.这是回落分支本来会引入的回归,两路只读审查都没看出来,独立审查之后做加固时才发现并堵上.
 - 处置:回归**已堵上**——归一之后再过一次 `..` 检查(`addons/godot_mcp_server/commands/scene_commands.gd:96` 到 `:99`),并加了回归断言(下面 R-2 的第三条).接续的会话用只读探针在 Godot 4.7.2 与 4.8 上先红后绿坐实:插件副本是「加了回落、没加复查」的版本时,项目根去掉尾斜杠再接 `\..\outside.tscn` 被放行成 `res://../outside.tscn`;换成当前源码后拒绝,两版输出一致.
-- 既有缺口本身:`has_path_traversal` 不认反斜杠形式的 `..`,`res://..\evil.tscn` 这种写法在函数开头就以 `res://` 放行,不经过回落分支.经 MCP 的调用在 TS 侧已被拦下;直连插件 WebSocket 的客户端没有这层保护.是否收紧由用户决定.
+- 既有缺口本身:`has_path_traversal` 不认反斜杠形式的 `..`,`res://..\evil.tscn` 这种写法在函数开头就以 `res://` 放行,不经过回落分支.经 MCP 的调用在 TS 侧已被拦下;直连插件 WebSocket 的客户端没有这层保护.
+- 后续处置(用户决定收紧):`has_path_traversal` 改成先把反斜杠归一成 `/` 再判(`addons/godot_mcp_server/commands/command_helpers.gd:49`),`validate_save_path` 归一后的复查保留为第二道防线.回归测试先红后绿,红是实测的(Godot 4.7.2,实现未改):纯函数对 `res://a\..\b` 判 false,`validate_save_path("res://..\evil.tscn")` 放行并原样返回该路径,同文件其余用例不受影响.修复后的验证见附录,详见变更记录 `[0.42.1]` 段的 `has_path_traversal` 条目.
 
 ### I-3(信息)`GUT_TESTS_PATTERNS` 对 GUT 9.5 及更早版本可能重复计数
 

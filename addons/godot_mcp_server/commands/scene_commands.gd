@@ -93,8 +93,9 @@ static func validate_save_path(save_path: String) -> Dictionary:
 		# 前缀比对也会失去路径边界;补成恰好一个,前缀边界由此保证)
 		var root: String = ProjectSettings.globalize_path("res://").replace("\\", "/").rstrip("/") + "/"
 		var candidate: String = save_path.replace("\\", "/")
-		# 归一后再查一次 ..:has_path_traversal 只认正斜杠形式,"proj\\..\\x" 这类写法在
-		# 归一之后才显形;不复查会拼出带 .. 的 res:// 路径(独立审查发现的既有缺口,这里堵住)
+		# 归一后再查一次 ..:回落分支先把反斜杠归一成 /,这里对归一后的 candidate 再过一遍。
+		# 2026-12-19 起 has_path_traversal 自己也先归一再判(推送后审查修复),这道复查是第二道防线——
+		# 单一实现被改坏时,回落分支仍不会拼出带 .. 的 res:// 路径
 		if CommandHelpers.has_path_traversal(candidate):
 			return {"error": {"code": -32004, "message": "INVALID_PATH: save path must not contain '..'"}}
 		if candidate.to_lower().begins_with(root.to_lower()):
