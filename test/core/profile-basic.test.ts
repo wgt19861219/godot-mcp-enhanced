@@ -79,7 +79,8 @@ describe('自定义组清单保留引导工具(2026-12-19)', () => {
     }
   });
 
-  it('全是未知组名的清单回退 minimal(与 dispatcher 的 fail-closed 兜底一致)', () => {
-    expect([...resolveProfile('bogus')].sort()).toEqual([...resolveProfile('minimal')].sort());
+  it('全是未知组名的清单返回空集(回退 minimal 由 ToolDispatcher 的兜底分支负责)', () => {
+    expect(resolveProfile('bogus').size).toBe(0);
+    expect(resolveProfile('bogus,also_bogus').size).toBe(0);
   });
 });

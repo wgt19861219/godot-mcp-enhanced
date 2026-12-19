@@ -256,10 +256,9 @@ export function resolveProfile(profile: string): Set<string> {
   const groups = profile.split(',').map(g => g.trim()).filter(Boolean);
   const tools = expandGroups(groups);
   if (tools.size === 0) {
-    // 未知/拼写错的组名:一个已知组都没展开出。结果非空(恒有引导工具)后 ToolDispatcher 不再走
-    // 它的空集兜底分支,所以告警与 fail-closed 回退 minimal 挪到这里,行为与回退前一致。
-    getLogger().warn('dispatcher', `Profile "${profile}" resolved to empty set — failing closed to MINIMAL. Check for typos.`);
-    return expandGroups(PROFILES.minimal ?? ['core']);
+    // 全是未知/拼写错的组名:照旧返回空集——告警与 fail-closed 回退 minimal 由 ToolDispatcher 的
+    // 空集兜底分支负责(本函数的契约见 test/tool-groups.test.js「should return empty set …」)。
+    return tools;
   }
   for (const t of BOOTSTRAP_TOOLS) tools.add(t);
   return tools;

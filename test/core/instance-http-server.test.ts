@@ -348,14 +348,18 @@ describe('C4: GODOT_MCP_FORWARD_TIMEOUT_MS env 可配', () => {
     expect((srv as unknown as { forwardTimeoutMs: number }).forwardTimeoutMs).toBe(200);
   });
 
-  // 源码契约（先例：bridge-idempotency-contract.test.ts）：sender 两处 fetch 超时
-  // 不得再出现 30000 硬编码，必须走 resolveForwardTimeoutMs() 派生。
-  it('源码契约: GodotServer sender 两处 AbortSignal 无 30000 硬编码，统一走 resolveForwardTimeoutMs', () => {
+  // 源码契约（先例：bridge-idempotency-contract.test.ts）：sender 的 fetch 超时不得再出现
+  // 30000 硬编码，必须走 resolveForwardTimeoutMs() 派生。2026-12-19 起动态 sender 经
+  // router.route() 走 sendToInstance，原先两处 fetch 合为一处。
+  it('源码契约: GodotServer sender 的 AbortSignal 无 30000 硬编码，统一走 resolveForwardTimeoutMs', () => {
     const here = pathDirname(fileURLToPath(import.meta.url));
     const src = readFileSync(pathResolve(here, '../../src/GodotServer.ts'), 'utf-8');
     expect(src).not.toContain('AbortSignal.timeout(30000)');
     const uses = src.match(/AbortSignal\.timeout\(forwardTimeoutMs\)/g) ?? [];
-    expect(uses.length).toBe(2); // sendToInstance + dynamicSender 两处
+    expect(uses.length).toBe(1); // sendToInstance 一处（动态路由与 router 共用）
+    // 文件里每个 fetch 都配这处超时（防以后再添一条不带超时的转发）
+    const fetches = src.match(/\bfetch\(/g) ?? [];
+    expect(fetches.length).toBe(uses.length);
     expect(src).toContain('resolveForwardTimeoutMs()');
     // receiver 侧 DEFAULT_FORWARD_TIMEOUT_MS 常量本身仍在（resolveForwardTimeoutMs 的回落基准），
     // 但不应再有裸 `?? DEFAULT_FORWARD_TIMEOUT_MS` 之外的第三处独立硬编码 30_000 转发超时。
