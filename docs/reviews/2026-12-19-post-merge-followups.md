@@ -71,4 +71,19 @@
 - 真实 adb（本机没接设备）：`logcat` 37 毫秒返回 `NO_DEVICES`；指定不存在的序列号 35 毫秒。
 - 真引擎（Godot 4.5.1 与 4.8）：`test/integration/spawn-marker-integration.test.ts` 与 `test/integration/own-scripts-warnings-as-errors-integration.test.ts` 两个文件各 18 条通过；不再出现 `Cannot get path of node`，`path` 为 `/root/Main` 与 `/root/Main/Child`；`check:gdscript` 两端 `errors=0 warnings=0`。
 - 插件目录脚本（同日补测，`addons/godot_mcp_server/` 35 个）：先让编辑器无头导一遍（`--import`）再逐个 `--check-only`，四版引擎（4.5.1 / 4.6.3 / 4.7.2 / 4.8）在默认设置与「全部警告=2」下都是 0/35 失败。对照样本（一个不写类型的脚本）在默认设置下退出码 0、严格设置下退出码 1，说明严格设置确实生效。插件启用 + 严格设置的编辑器启动（`--import`）在 4.5.1 与 4.8 下退出码 0、脚本相关报错 0 条。实验只验证编译与启动，没有在启用了插件的编辑器里改盘。
-- 全量（按 unit 与 godot-integration 两个项目分开跑，`--maxWorkers=2`）：Godot 4.8 的 unit 项目 546 个文件通过 / 11 跳过，8427 条通过 / 69 跳过 / 0 失败。其余三项（4.8 的集成项目、4.7.2 的两个项目）与 23 项 CI 等价静态检查，合并前跑完后补在下面。
+- 变基之前的全量（分支还基于 `dbe3d1d8` 时；按 unit 与 godot-integration 两个项目分开跑，`--maxWorkers=2`）：Godot 4.8 的 unit 项目 546 个文件通过 / 11 跳过，8427 条通过 / 69 跳过 / 0 失败。
+
+---
+
+## 合并前的最终验证（变基到 `098c0454` 之后）
+
+验证期间本地 master 前进到 `098c0454`（另一批 6 笔，改了插件里的 `command_helpers.gd`、`scene_commands.gd` 与随包的 `godot_operations.gd`、`mcp_bridge.gd`）。本分支变基上去之后，下面各项都在两批合在一起的树上重跑；两批的文件重叠只有 `CHANGELOG.md`。
+
+- 全量（按 unit 与 godot-integration 两个项目分开跑，`--maxWorkers=2`）：
+  - Godot 4.8：unit 项目 546 个文件通过 / 10 跳过，8449 条通过 / 69 跳过 / 0 失败（292 秒）；集成项目 11 个文件通过 / 8 跳过，143 条通过 / 35 跳过 / 0 失败（137 秒）。
+  - Godot 4.7.2：集成项目 11 个文件通过 / 8 跳过，143 条通过 / 35 跳过 / 0 失败（128 秒）。这一版的 unit 项目没有重跑——本批改的 TypeScript 逻辑与引擎版本无关，由 4.8 的 unit 项目覆盖。
+- 23 项 CI 等价静态检查：全过（lint、类型检查、构建、契约、规则版本、变更记录登记的严格模式等）。
+- 真引擎（4.5.1 与 4.8）：`spawn-marker-integration` 与 `own-scripts-warnings-as-errors-integration` 两个文件各 18 条通过；`check:gdscript` 两端 `errors=0 warnings=0`。
+- 插件脚本（合并后的树，4.5.1 与 4.8）：35 个在默认设置与「全部警告=2」下都是 0/35 失败，对照样本符合预期；插件启用 + 严格设置的编辑器启动脚本报错 0 条。
+- `/verify`：typecheck、lint、build 通过；测试项在变基之后没能跑起来——分支相对远端的改动面含了另一批的 85 个文件，选测挑出 239 个测试文件，命令行超过 Windows 的长度上限，vitest 没有启动（本机已知问题，以全量为准）。变基之前跑过两次，四项全过。
+- 远端 CI：要等推送之后才有结果。本批与另一批的 6 笔写这份文档时都还没推送。
