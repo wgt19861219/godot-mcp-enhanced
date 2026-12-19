@@ -92,7 +92,10 @@ function earlierToday(): string {
   return `${VERSION_DATE}T${String(hour).padStart(2, '0')}:00:00`;
 }
 
-describe('check-changelog-sync: 版本日窗口从零点起算', () => {
+// 每个用例要串行起多个子进程(临时仓库 init、逐笔提交、rev-parse,脚本本体再调 git log)。全量并行
+// 负载下单个用例会超过 vitest.config.ts 默认的 10 秒(docs/flaky-watchlist.md 的 FLAKY-013),所以三个
+// describe 各给 60 秒(Vitest 4 下 describe 级超时对内部用例生效)。
+describe('check-changelog-sync: 版本日窗口从零点起算', { timeout: 60_000 }, () => {
   it('版本日当天、早于当前时刻的未登记修复必须被检出(裸日期窗口会空过)', () => {
     const repo = makeRepo();
     const release = commit(repo, 'fix(core): release prep', `${VERSION_DATE}T00:30:00`);
@@ -106,7 +109,7 @@ describe('check-changelog-sync: 版本日窗口从零点起算', () => {
   });
 });
 
-describe('check-changelog-sync: 哈希引用即已登记,评审标签不是追踪号', () => {
+describe('check-changelog-sync: 哈希引用即已登记,评审标签不是追踪号', { timeout: 60_000 }, () => {
   it('发版日当晚的修复,哈希已写进最近版本段,说明带 Important-1 标签 → 不报', () => {
     const repo = makeRepo();
     commit(repo, 'fix(core): release prep', `${VERSION_DATE}T00:30:00`);
@@ -213,7 +216,7 @@ describe('check-changelog-sync: 哈希引用即已登记,评审标签不是追�
   });
 });
 
-describe('check-changelog-sync: 追踪号规则未被放宽', () => {
+describe('check-changelog-sync: 追踪号规则未被放宽', { timeout: 60_000 }, () => {
   it('全大写追踪号未登记 → 阻断并列出该提交', () => {
     const repo = makeRepo();
     commit(repo, 'fix(core): release prep', `${VERSION_DATE}T00:30:00`);

@@ -27,6 +27,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - **fix(core): in-flight 记录写盘被瞬态错误拒绝时不再静默丢失(2026-12-19)**:`markInflight` / `clearInflight` 的落盘是「写临时文件 + 改名」,此前失败时整个吞掉——写入或改名一旦被别的程序占住而拒绝(Windows 上的常见情形),那一次登记就无声丢失,机器负载高时的全量里 `test\p4-batch.test.ts` 的 INF-L13 因此偶发数出 9 条(`docs\flaky-watchlist.md` 的 FLAKY-010)。现在写入或改名被 `EPERM` / `EBUSY` / `EACCES` 拒绝时最多重试 2 次(线性退避,同步等待合计 300ms 上限);重试耗尽或不是瞬态错误时往 stderr 报一行,仍然不影响工具调用。代价:写盘失败的那一次调用最多多等约 300ms,stderr 多一行告警。回归测试 `test\inflight-write-retry.test.ts`(4 条,用 `vi.mock('fs')` 确定性地制造失败,修复前全红、修复后全绿;其中「连续被拒」一条实测 311ms,与 100ms + 200ms 的退避对得上);同批给 INF-a 加自清前置,不再被上一例的残留拖连。
 - **test(unit): `gdscript-unit` 的纯函数用例有了显式超时预算(2026-12-19)**:这批用例是本文件里最早起 headless Godot 的。夹具没有导入缓存时,第一个用例要吃首次建缓存的全价——空闲机器上实测 7069ms(缓存建好后同一个用例 380ms),共用 `vitest.config.ts` 默认的 10 秒只剩不到三成余量,机器负载一高用例就被杀(全新克隆的全量里偶发 `Test timed out in 10000ms`,`docs\flaky-watchlist.md` 的 FLAKY-011)。现在 describe 级显式给 60 秒,预算与同文件后面 `validate_save_path` 三条用例的相同;用例自己的执行器预算仍是 30 秒,超了它仍然失败。同文件另外三个没有自己超时的 describe 没动(`mcp_bridge` 参数守卫、夹具入库基线、`CommandHelpers` Array 分量守卫;都不是最早起引擎的,也没见过失败),记为观察名单里的同族暴露面。
 
+- **test(unit): `check-changelog-sync` 的用例有了显式超时预算(2026-12-19,第四轮全维度审查 M-1)**:这批用例每个都要在临时仓库里串行起一批子进程,共用 `vitest.config.ts` 默认的 10 秒;空闲机器上单条 555–1120 毫秒,全量负载下越线,`Test timed out in 10000ms`(`docs\flaky-watchlist.md` 的 FLAKY-013)。三个 describe 各给 60 秒。Vitest 4.1.12 下 describe 级超时对内部用例生效,这次用一次性探针实测过(两种写法各一条睡 11.5 秒的用例通过,没有 describe 超时的对照组 10 秒超时失败)。同一轮全量里本文件 18 条全过,没有 `timed out`。
+
 ## [0.42.1] - 2026-12-19
 
 > 2026-12-19 对已推送的 47 笔提交(`a0801fd9..48cae3e0`)补做全面审查后的修复批次,版本四件套 0.42.0→0.42.1(patch)。不增删工具/action。本批先按 0.41.7 定版,与小件批次([0.42.0],基于同一基线)合并后重定为 0.42.1;工具文档与能力矩阵按合并后的代码重生成。
