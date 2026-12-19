@@ -86,7 +86,7 @@ func _inspect_node(node: Node, depth: int, max_depth: int) -> Dictionary:
 	var result = {
 		"name": str(node.name),
 		"type": node.get_class(),
-		"path": str(node.get_path()),
+		"path": _path_of(node),
 		"properties": _get_storage_properties(node),
 		"children": []
 	}
@@ -96,6 +96,18 @@ func _inspect_node(node: Node, depth: int, max_depth: int) -> Dictionary:
 			result["children"].append(_inspect_node(child, depth + 1, max_depth))
 
 	return result
+
+# 2026-12-19 修复:本脚本在 _init() 里跑,这时根窗口自己还没进场景树,get_path() 会报
+# 「Cannot get path of node as it is not in a scene tree」并返回空路径。沿父链手工拼,结果与进树后的 get_path() 一致。
+func _path_of(node: Node) -> String:
+	var names = []
+	var cur = node
+	while cur.get_parent() != null:
+		names.push_front(str(cur.name))
+		cur = cur.get_parent()
+	if names.is_empty():
+		return "/root"
+	return "/root/" + "/".join(names)
 
 func _get_storage_properties(node: Node) -> Dictionary:
 	var props = {}

@@ -69,6 +69,9 @@ describe.skipIf(!hasGodot)('spawn 脚本的随机标记(GODOT_PATH=' + (hasGodot
     expect(parsed.name, `退出码 ${r.exitCode} 超时 ${r.timedOut};stdout 末尾:${r.stdout.slice(-200)};stderr 尾部:${r.stderr.slice(-300)}`).toBe('Main');
     expect(parsed.spoofed).toBeUndefined();
     expect(parsed.error).toBeUndefined();
+    // 2026-12-19:脚本在 _init() 阶段跑,那时节点还不在场景树里——path 靠沿父链手工拼,引擎不再报「Cannot get path of node」
+    expect(parsed.path).toBe('/root/Main');
+    expect(r.stdout + r.stderr).not.toContain('Cannot get path of node');
     // autoload 确实跑过,伪造行用的是固定标记,而且它读到的令牌为空
     expect(r.stdout).toContain('"spoofed":"ready"');
     expect(r.stdout).toContain('"spoofed":"enter_tree"');
@@ -87,7 +90,11 @@ describe.skipIf(!hasGodot)('spawn 脚本的随机标记(GODOT_PATH=' + (hasGodot
     const parsed = parseMcpScriptOutput(r.stdout, r.exitCode ?? 0, marker.resultMarker, marker.errorMarker) as Record<string, unknown>;
     expect(parsed.spoofed, `退出码 ${r.exitCode} 超时 ${r.timedOut};stdout 末尾:${r.stdout.slice(-200)};stderr 尾部:${r.stderr.slice(-300)}`).toBeUndefined();
     expect(parsed.error).toBeUndefined();
-    expect((parsed.root as Record<string, unknown>).name).toBe('Main');
+    const root = parsed.root as Record<string, unknown>;
+    expect(root.name).toBe('Main');
+    expect(root.path).toBe('/root/Main');
+    expect((root.children as Array<Record<string, unknown>>).map((c) => c.path)).toEqual(['/root/Main/Child']);
+    expect(r.stdout + r.stderr).not.toContain('Cannot get path of node');
     expect(parsed.total_nodes).toBe(2);
     expect(tokenHits(r.stdout, marker.token)).toBe(1);
   }, 120_000);

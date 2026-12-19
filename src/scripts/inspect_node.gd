@@ -100,7 +100,7 @@ func _init():
 	var result = {
 		"name": str(target.name),
 		"type": target.get_class(),
-		"path": str(target.get_path()),
+		"path": _path_of(target),
 		"scene_path": scene_path,
 	}
 
@@ -117,6 +117,18 @@ func _init():
 	root.queue_free()
 
 	quit()
+
+# 2026-12-19 修复:本脚本在 _init() 里跑,这时根窗口自己还没进场景树,get_path() 会报
+# 「Cannot get path of node as it is not in a scene tree」并返回空路径。沿父链手工拼,结果与进树后的 get_path() 一致。
+func _path_of(node: Node) -> String:
+	var names = []
+	var cur = node
+	while cur.get_parent() != null:
+		names.push_front(str(cur.name))
+		cur = cur.get_parent()
+	if names.is_empty():
+		return "/root"
+	return "/root/" + "/".join(names)
 
 func _get_all_properties(node: Node) -> Dictionary:
 	var props = {}
@@ -139,7 +151,7 @@ func _get_signal_connections(node: Node) -> Array:
 		if "source" in conn:
 			var src = conn["source"]
 			if src is Node:
-				entry["from"] = str(src.get_path())
+				entry["from"] = _path_of(src)
 			else:
 				entry["from"] = str(src)
 		if "method" in conn:
