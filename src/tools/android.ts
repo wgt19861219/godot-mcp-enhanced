@@ -41,20 +41,30 @@ function resolveAdb(): string {
 
 const ADB_TIMEOUT_MS = 20_000;
 
-/** 跑 adb,捕获 exit/stdout。ENOENT(adb 不存在)标记 notFound。
+interface AdbRun { stdout: string; exitCode: number; notFound: boolean; timedOut: boolean }
+
+/** 跑 adb,捕获 exit/stdout。ENOENT(adb 不存在)标记 notFound,超时标记 timedOut。
  *  2026-10-23 P3 批收尾发现(审查外顺手修,与 L-17 installer fetch 超时同族):adb 在
  *  多版本/daemon 病态环境下可无限挂起——execFileSync 同步阻塞事件循环,连测试的
  *  testTimeout 都无法触发,实测拖死整个全量(worker 卡在 android list_devices)。
- *  补 timeout;超时进 catch 按非零退出处理(上层 expectAnyOutcome 语义下错误结果可过)。 */
-function runAdb(adb: string, args: string[]): { stdout: string; exitCode: number; notFound: boolean } {
+ *  补 timeout;超时进 catch 按非零退出处理(上层 expectAnyOutcome 语义下错误结果可过)。
+ *  2026-12-19 实测更正:「没有 adb 服务进程」本身不会卡(没服务时 adb 自动起服务后照常返回);
+ *  没接设备时卡的是 `adb logcat`——它一直等设备出现,带 -d 也一样,见 logcat 分支。 */
+function runAdb(adb: string, args: string[]): AdbRun {
   try {
     const stdout = execFileSync(adb, args, { encoding: 'utf-8', stdio: ['pipe', 'pipe', 'pipe'], env: buildSafeEnv(), timeout: ADB_TIMEOUT_MS });
-    return { stdout, exitCode: 0, notFound: false };
+    return { stdout, exitCode: 0, notFound: false, timedOut: false };
   } catch (err) {
     const e = err as { code?: string; stdout?: string; status?: number };
-    if (e.code === 'ENOENT') return { stdout: '', exitCode: -1, notFound: true };
-    return { stdout: e.stdout ?? '', exitCode: e.status ?? -1, notFound: false };
+    if (e.code === 'ENOENT') return { stdout: '', exitCode: -1, notFound: true, timedOut: false };
+    return { stdout: e.stdout ?? '', exitCode: e.status ?? -1, notFound: false, timedOut: e.code === 'ETIMEDOUT' };
   }
+}
+
+/** adb 调用失败时的错误文案。超时单独点明:此时 stdout 多半是空的,只写「exit -1」看不出原因。 */
+function adbFailureMessage(cmd: string, r: AdbRun): string {
+  const detail = r.stdout.trim();
+  return r.timedOut ? `${cmd} timed out after ${ADB_TIMEOUT_MS / 1000}s${detail ? `: ${detail}` : '.'}` : detail || `${cmd} exit ${r.exitCode}`;
 }
 
 /** 解析 `adb devices -l` 输出为设备数组。 */
@@ -294,9 +304,19 @@ export async function handleTool(name: string, args: Record<string, unknown>, ct
       const serialArgs = deviceSerial ? ['-s', deviceSerial] : [];
       const filterArgs = filter ? [filter] : [];
       const adb = resolveAdb();
+      // 没接设备时 adb logcat 会一直等设备出现(带 -d 也一样,adb 服务正常时同样如此),每次都要等到 20 秒超时;
+      // 所以先查设备列表,目标设备不在就不调 logcat。
+      const dr = runAdb(adb, ['devices', '-l']);
+      if (dr.notFound) return opsErrorResult(ERROR_CODES.ADB_NOT_FOUND, 'adb not found.', { suggestion: 'Set ANDROID_ADB or install platform-tools.' });
+      if (dr.exitCode !== 0) return opsErrorResult(ERROR_CODES.LOGCAT_FAILED, adbFailureMessage('adb devices', dr));
+      const devices = parseDevices(dr.stdout);
+      if (deviceSerial ? !devices.some((d) => d.serial === deviceSerial) : devices.length === 0) {
+        return opsErrorResult(ERROR_CODES.NO_DEVICES,
+          deviceSerial ? `Device "${deviceSerial}" not found.` : 'No Android devices attached.',
+          { suggestion: 'Connect a device with USB debugging enabled, or start an emulator, then run android list_devices.' });
+      }
       const r = runAdb(adb, [...serialArgs, 'logcat', '-d', '-t', String(lines), ...filterArgs]);
-      if (r.notFound) return opsErrorResult(ERROR_CODES.ADB_NOT_FOUND, 'adb not found.', { suggestion: 'Set ANDROID_ADB or install platform-tools.' });
-      if (r.exitCode !== 0) return opsErrorResult(ERROR_CODES.LOGCAT_FAILED, r.stdout || `adb logcat exit ${r.exitCode}`);
+      if (r.exitCode !== 0) return opsErrorResult(ERROR_CODES.LOGCAT_FAILED, adbFailureMessage('adb logcat', r));
       return textResult(JSON.stringify({ lines, output: r.stdout, device: deviceSerial ?? '(default)' }));
     }
     default:

@@ -195,8 +195,14 @@ describe('android check_template', () => {
 describe('android logcat', () => {
   beforeEach(() => { vi.clearAllMocks(); mockExists.mockReturnValue(true); });
 
+  const makeCtx = () => ({ findGodot: async () => '/fake/godot', projectDir: '/fake/p' }) as unknown as Parameters<typeof handleTool>[2];
+  const DEVICES = 'List of devices attached\nR58M123 device product:foo\n';
+  /** 按命令分流:查设备列表返回 DEVICES,logcat 返回 logcatOut。 */
+  const adbWith = (logcatOut: string) =>
+    mockExec.mockImplementation((_adb: string, args: string[]) => (args.includes('logcat') ? logcatOut : DEVICES));
+
   it('logcat dump 最近 N 行(默认 100)', async () => {
-    mockExec.mockReturnValue('E/GDScript: error1\nE/GDScript: error2\n');
+    adbWith('E/GDScript: error1\nE/GDScript: error2\n');
     const ctx = { findGodot: async () => '/fake/godot', projectDir: '/fake/p' };
     const result = await handleTool('android', { action: 'logcat', project_path: '/fake/p' }, ctx as any);
     const parsed = JSON.parse(result!.content[0].text);
@@ -205,10 +211,41 @@ describe('android logcat', () => {
   });
 
   it('filter 透传', async () => {
-    mockExec.mockReturnValue('');
+    adbWith('');
     const ctx = { findGodot: async () => '/fake/godot', projectDir: '/fake/p' };
     await handleTool('android', { action: 'logcat', project_path: '/fake/p', filter: '*:E' }, ctx as any);
     expect(mockExec).toHaveBeenCalledWith(expect.any(String), expect.arrayContaining(['*:E']), expect.anything());
+  });
+
+  it('没有设备 → NO_DEVICES,且不去调会一直等设备的 logcat', async () => {
+    // 没接设备时 adb logcat 一直等设备出现(带 -d 也一样),所以必须先查设备列表
+    mockExec.mockReturnValue('List of devices attached\n');
+    const result = await handleTool('android', { action: 'logcat', project_path: '/fake/p' }, makeCtx());
+    const parsed = JSON.parse(result!.content[0].text);
+    expect(parsed.error_code).toBe('NO_DEVICES');
+    expect(mockExec).toHaveBeenCalledTimes(1);
+    expect(mockExec).toHaveBeenCalledWith(expect.any(String), ['devices', '-l'], expect.anything());
+  });
+
+  it('指定的 device_serial 不在设备列表 → NO_DEVICES,不调 logcat', async () => {
+    mockExec.mockReturnValue(DEVICES);
+    const result = await handleTool('android', { action: 'logcat', project_path: '/fake/p', device_serial: 'NOT_THERE' }, makeCtx());
+    const parsed = JSON.parse(result!.content[0].text);
+    expect(parsed.error_code).toBe('NO_DEVICES');
+    expect(parsed.error).toContain('NOT_THERE');
+    expect(mockExec).toHaveBeenCalledTimes(1);
+  });
+
+  it('logcat 超时 → LOGCAT_FAILED,文案点明超时', async () => {
+    const err = Object.assign(new Error('spawnSync adb ETIMEDOUT'), { code: 'ETIMEDOUT' });
+    mockExec.mockImplementation((_adb: string, args: string[]) => {
+      if (args.includes('logcat')) throw err;
+      return DEVICES;
+    });
+    const result = await handleTool('android', { action: 'logcat', project_path: '/fake/p' }, makeCtx());
+    const parsed = JSON.parse(result!.content[0].text);
+    expect(parsed.error_code).toBe('LOGCAT_FAILED');
+    expect(parsed.error).toContain('timed out');
   });
 
   it('device_serial 校验失败 → LOGCAT_FAILED', async () => {
