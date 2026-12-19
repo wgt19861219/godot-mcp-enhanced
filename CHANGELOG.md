@@ -19,6 +19,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 - **fix(scripts): 自带的三个脚本在「把 GDScript 警告当成错误」的项目里也能加载(2026-12-19)**:`mcp_bridge.gd`、`inspect_node.gd`、`query_scene_tree.gd` 是拿到用户项目里运行的,项目的 `debug/gdscript/warnings/*` 对它们同样生效——全设成 2 时三个脚本整份编译失败:bridge autoload 起不来,两个 spawn 脚本直接返回错误载荷(Godot 4.5.1 / 4.6.3 / 4.7.2 / 4.8 一致)。现在三个脚本在 `extends` 行之后各加一个不闭合的 `@warning_ignore_start(...)` 区域,只列该脚本实际触发、且四版引擎都认识的标识符(两个 spawn 脚本各 5 个,bridge 12 个);不写 `@warning_ignore_end`——实测把它放在文件末尾本身就是解析错误,不闭合时区域自动到文件末尾。bridge 里两处有意「发完不管」的协程调用(`call_method` 等待完成、`click` 真实事件)由直接调用改成方法引用调用 `f.call(...)`:4.6 起直接调用协程不加 `await` 会触发 `missing_await`,而 4.5.1 的注解不认识这个标识符;运行时不变(同步执行到协程第一个 `await` 为止),相关端到端在 4.5.1 与 4.8 上照常通过。默认设置下三个脚本的行为不变。真引擎测试 `test/integration/own-scripts-warnings-as-errors-integration.test.ts`。来源:2026-12-18《五仓库借鉴点定向深挖》待实测 A。
 
+- **test(integration): 模板与脚手架生成的脚本在真引擎下常驻编译检查(2026-12-19)**:修复模板、架构模板与三套脚手架(`2d-platformer`、`3d-fps`、`visual-novel`)生成的 `.gd` 此前只有字符串层面的断言,写出来能不能被引擎编译没有测试盯着。现在 `test/integration/gd-templates-compile-integration.test.ts` 把每一份产物交给真引擎 `--check-only`(没有 `extends` 的产物按它本来的用法包一层再编译),21 条;没有 `GODOT_PATH` 时整组跳过。只加测试,不改产物。来源:2026-12-18《五仓库借鉴点定向深挖》待实测 D 的常驻化。
+
 
 ## [0.42.0] - 2026-12-19
 
