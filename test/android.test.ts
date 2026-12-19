@@ -64,6 +64,31 @@ describe('android list_devices', () => {
   });
 });
 
+// adb 没跑成(超时 / 非零退出)时 stdout 多半是空的,直接解析得到 0 台设备——不能报成 NO_DEVICES。
+describe('android list_devices(adb 调用失败不误报 NO_DEVICES)', () => {
+  beforeEach(() => { vi.clearAllMocks(); mockExists.mockReturnValue(true); });
+
+  it('adb 超时 → ADB_FAILED,文案点明超时', async () => {
+    mockExec.mockImplementation(() => { throw Object.assign(new Error('spawnSync adb ETIMEDOUT'), { code: 'ETIMEDOUT' }); });
+    const ctx = { findGodot: async () => '/fake/godot', projectDir: '/fake/p' } as unknown as Parameters<typeof handleTool>[2];
+    const result = await handleTool('android', { action: 'list_devices', project_path: '/fake/p' }, ctx);
+    const parsed = JSON.parse(result!.content[0].text);
+    expect(parsed.error_code).toBe('ADB_FAILED');
+    expect(parsed.error).toContain('adb devices timed out');
+  });
+
+  it('adb 非零退出 → ADB_FAILED,带上 adb 的报错', async () => {
+    // daemon 起不来时 adb 把 error: cannot connect to daemon 写在 stderr
+    const err = Object.assign(new Error('adb devices'), { status: 1, stdout: '', stderr: 'error: cannot connect to daemon\n' });
+    mockExec.mockImplementation(() => { throw err; });
+    const ctx = { findGodot: async () => '/fake/godot', projectDir: '/fake/p' } as unknown as Parameters<typeof handleTool>[2];
+    const result = await handleTool('android', { action: 'list_devices', project_path: '/fake/p' }, ctx);
+    const parsed = JSON.parse(result!.content[0].text);
+    expect(parsed.error_code).toBe('ADB_FAILED');
+    expect(parsed.error).toContain('error: cannot connect to daemon');
+  });
+});
+
 describe('android get_preset_info (INI 解析)', () => {
   const CFG = `[preset.0]
 name="Windows Desktop"
@@ -261,6 +286,16 @@ describe('android logcat', () => {
     const parsed = JSON.parse(result!.content[0].text);
     expect(parsed.error_code).toBe('ADB_NOT_FOUND');
     expect(mockExec).toHaveBeenCalledTimes(1);
+  });
+
+  it('预检查通过后 adb 没了(logcat 调用 ENOENT)→ ADB_NOT_FOUND,不是 LOGCAT_FAILED', async () => {
+    mockExec.mockImplementation((_adb: string, args: string[]) => {
+      if (args.includes('logcat')) throw Object.assign(new Error('adb not found'), { code: 'ENOENT' });
+      return DEVICES;
+    });
+    const result = await handleTool('android', { action: 'logcat', project_path: '/fake/p' }, makeCtx());
+    const parsed = JSON.parse(result!.content[0].text);
+    expect(parsed.error_code).toBe('ADB_NOT_FOUND');
   });
 
   it('adb 的报错只写在 stderr 时,带进失败文案', async () => {

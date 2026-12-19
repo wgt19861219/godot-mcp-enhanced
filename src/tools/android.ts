@@ -26,6 +26,8 @@ const ERROR_CODES = {
   VERSION_DETECT_FAILED: 'VERSION_DETECT_FAILED',
   TEMPLATE_MISSING: 'TEMPLATE_MISSING',
   LOGCAT_FAILED: 'LOGCAT_FAILED',
+  /** adb 在,但调用没跑成(非零退出或超时)。 */
+  ADB_FAILED: 'ADB_FAILED',
 } as const;
 
 const PACKAGE_RE = /^[a-zA-Z][a-zA-Z0-9_.]*$/;
@@ -164,6 +166,12 @@ export async function handleTool(name: string, args: Record<string, unknown>, ct
       if (r.notFound) {
         return opsErrorResult(ERROR_CODES.ADB_NOT_FOUND, 'adb not found. Install Android platform-tools or set ANDROID_ADB env.', {
           suggestion: 'Install Android platform-tools (Android Studio SDK Manager) or set ANDROID_ADB to the adb binary path.',
+        });
+      }
+      // 超时或非零退出时 stdout 多半是空的,直接解析会把「adb 没跑成」报成「没有设备」
+      if (r.exitCode !== 0) {
+        return opsErrorResult(ERROR_CODES.ADB_FAILED, adbFailureMessage('adb devices', r), {
+          suggestion: 'Run `adb devices` in a terminal to see the error; the adb daemon may have failed to start. Set ANDROID_ADB to a working adb binary if needed.',
         });
       }
       const devices = parseDevices(r.stdout);
@@ -327,6 +335,8 @@ export async function handleTool(name: string, args: Record<string, unknown>, ct
           { suggestion: 'Unlock the device and authorize USB debugging, or reconnect it, then run android list_devices.' });
       }
       const r = runAdb(adb, [...serialArgs, 'logcat', '-d', '-t', String(lines), ...filterArgs]);
+      // 预检查通过后 adb 也可能没了(被卸载 / 路径失效):按「找不到 adb」报,不混成 logcat 失败
+      if (r.notFound) return opsErrorResult(ERROR_CODES.ADB_NOT_FOUND, 'adb not found.', { suggestion: 'Set ANDROID_ADB or install platform-tools.' });
       if (r.exitCode !== 0) return opsErrorResult(ERROR_CODES.LOGCAT_FAILED, adbFailureMessage('adb logcat', r));
       return textResult(JSON.stringify({ lines, output: r.stdout, device: deviceSerial ?? '(default)' }));
     }
