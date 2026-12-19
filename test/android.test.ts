@@ -236,6 +236,46 @@ describe('android logcat', () => {
     expect(mockExec).toHaveBeenCalledTimes(1);
   });
 
+  it('设备列表里有设备但都不在 device 状态(offline / unauthorized) → LOGCAT_FAILED,不调 logcat', async () => {
+    mockExec.mockReturnValue('List of devices attached\nR58M123 offline usb:1-1\nemulator-5554 unauthorized\n');
+    const result = await handleTool('android', { action: 'logcat', project_path: '/fake/p' }, makeCtx());
+    const parsed = JSON.parse(result!.content[0].text);
+    expect(parsed.error_code).toBe('LOGCAT_FAILED');
+    expect(parsed.error).toContain('R58M123 (offline)');
+    expect(parsed.error).toContain('emulator-5554 (unauthorized)');
+    expect(mockExec).toHaveBeenCalledTimes(1);
+  });
+
+  it('预检查设备列表时 adb 超时 → LOGCAT_FAILED,不调 logcat', async () => {
+    mockExec.mockImplementation(() => { throw Object.assign(new Error('spawnSync adb ETIMEDOUT'), { code: 'ETIMEDOUT' }); });
+    const result = await handleTool('android', { action: 'logcat', project_path: '/fake/p' }, makeCtx());
+    const parsed = JSON.parse(result!.content[0].text);
+    expect(parsed.error_code).toBe('LOGCAT_FAILED');
+    expect(parsed.error).toContain('adb devices timed out');
+    expect(mockExec).toHaveBeenCalledTimes(1);
+  });
+
+  it('预检查设备列表时 adb 不存在 → ADB_NOT_FOUND', async () => {
+    mockExec.mockImplementation(() => { throw Object.assign(new Error('adb not found'), { code: 'ENOENT' }); });
+    const result = await handleTool('android', { action: 'logcat', project_path: '/fake/p' }, makeCtx());
+    const parsed = JSON.parse(result!.content[0].text);
+    expect(parsed.error_code).toBe('ADB_NOT_FOUND');
+    expect(mockExec).toHaveBeenCalledTimes(1);
+  });
+
+  it('adb 的报错只写在 stderr 时,带进失败文案', async () => {
+    // 设备状态是 device、读日志时却掉线:adb 把 error: device offline 写在 stderr,stdout 是空的
+    const err = Object.assign(new Error('adb logcat'), { status: 1, stdout: '', stderr: 'error: device offline\n' });
+    mockExec.mockImplementation((_adb: string, args: string[]) => {
+      if (args.includes('logcat')) throw err;
+      return DEVICES;
+    });
+    const result = await handleTool('android', { action: 'logcat', project_path: '/fake/p' }, makeCtx());
+    const parsed = JSON.parse(result!.content[0].text);
+    expect(parsed.error_code).toBe('LOGCAT_FAILED');
+    expect(parsed.error).toContain('error: device offline');
+  });
+
   it('logcat 超时 → LOGCAT_FAILED,文案点明超时', async () => {
     const err = Object.assign(new Error('spawnSync adb ETIMEDOUT'), { code: 'ETIMEDOUT' });
     mockExec.mockImplementation((_adb: string, args: string[]) => {
