@@ -242,7 +242,8 @@ describe('GodotServer', () => {
     it('clears tools-side module-level refs (instance manager/router) on close', async () => {
       // 注入 stub(模拟 run() initMultiInstance 的注入效果)
       setInstanceManager({ loadFromRegistry: async () => [], getAllInstances: () => [], getStatus: () => 'online' });
-      setInstanceRouter({ getSelectedId: () => null });
+      // 2026-12-19 修复批:列表工具现在会同步路由器的实例清单,替身要带上 updateInstances
+      setInstanceRouter({ getSelectedId: () => null, updateInstances: () => {} });
       // 注入生效: godot_list_instances 不返 NOT_INITIALIZED
       const before = await instanceHandleTool('godot_list_instances', {}, {});
       expect(before.content[0].text).not.toContain('NOT_INITIALIZED');

@@ -176,3 +176,36 @@ describe('instance-tools', () => {
     });
   });
 });
+
+// 审查 Minor-3(2026-12-19 小件批次):实例列表工具刷新了管理器的清单却没同步路由器,
+// 实例消失后路由仍把它当「已选中」,「原实例已不在清单里」的报文在生产上几乎不会出现。
+describe('godot_list_instances 顺手刷新路由(审查 Minor-3)', () => {
+  it('所选实例从清单消失后:调一次 godot_list_instances,路由的诊断就是「原实例已不在清单里」', async () => {
+    const { InstanceRouter: RealRouter } = await import('../../src/core/instance-router.js');
+    const router = new RealRouter({ instances: [testInstance], sendToInstance: async () => ({ content: [] }) });
+    await router.selectInstance('uuid-1');
+    expect(router.getSelectionDiagnosis().state).toBe('selected');
+
+    // 注册表刷新后这个实例没了
+    setInstanceManager(makeManager([]));
+    setInstanceRouter(router as unknown as InstanceRouter);
+
+    const result = await handleTool('godot_list_instances', {}, mockCtx);
+    expect(JSON.stringify(result)).toContain('"total":0');
+    expect(router.getSelectionDiagnosis()).toMatchObject({ state: 'lost' });
+    expect(router.getSelectedId()).toBeNull();
+  });
+
+  it('清单没变时:选中状态保持不变', async () => {
+    const { InstanceRouter: RealRouter } = await import('../../src/core/instance-router.js');
+    const router = new RealRouter({ instances: [testInstance], sendToInstance: async () => ({ content: [] }) });
+    await router.selectInstance('uuid-1');
+    setInstanceManager(makeManager([testInstance]));
+    setInstanceRouter(router as unknown as InstanceRouter);
+
+    await handleTool('godot_list_instances', {}, mockCtx);
+
+    expect(router.getSelectionDiagnosis().state).toBe('selected');
+    expect(router.getSelectedId()).toBe('uuid-1');
+  });
+});

@@ -11,6 +11,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - (已收口) 杀事件入 JSONL 审计通道 **四期已实现**(原二期 Task 3 终审 deferred M-3 / T3-M-3)——三类杀事件(budget_kill/evict/evict_exhausted)写 `~/.godot-mcp/machine-audit.jsonl` 并与采样通道双落(commit b7b466e4,见 [0.41.0]),移出遗留清单。
 - (已收口) 反馈批 Task 4(挂起)——bridge 实例归属 **0.41.1 已实现**(原 11-22 条挂账的「可见性/隔离面」):spawn 注入 owner → 心跳与 ping 透出 `ownerPid` → `resolveBridgePort` 偏好本 server 条目 → ping 归属注解 + `run_project` 响应被杀尾注(Task 4,commits 759dc487+1dc6fdc8,见 [0.41.1]),移出遗留清单;「跨 server 互杀」根因经代码求证排除,A 窗口消失的原因未定位。
 
+- **fix(core): `godot_list_instances` 顺手刷新路由器的实例清单(2026-12-19)**:多实例下,实例列表工具每次都从注册表重新读清单,但只更新了管理器,没同步路由器——此前只有选实例时才同步。所选实例从清单里消失后,调一次列表工具,路由仍把它当「已选中」,「原实例已不在清单里」的报文在生产上几乎不会出现(独立审查 Minor-3)。现在列表工具读完注册表就同步路由器,所选实例确实不在清单里时,之后的动态路由调用会收到带实例清单与下一步的 `INSTANCE_NOT_SELECTED`。`GODOT_MCP_MULTI_INSTANCE` 默认关闭,不开多实例的使用方不受影响。
+
 
 ## [0.42.0] - 2026-12-19
 

@@ -111,6 +111,9 @@ async function handleListInstances(): Promise<ToolResult> {
   }
 
   const instances = await _manager.loadFromRegistry();
+  // 审查 Minor-3(2026-12-19 小件批次):注册表刷新后同步路由器的实例清单——此前只有选实例时才同步,
+  // 实例消失后路由仍把它当「已选中」,「原实例已不在清单里」的报文在生产上几乎不会出现。
+  _router?.updateInstances(_manager.getAllInstances());
   const list = instances.map(inst => ({
     id: inst.id,
     projectPath: inst.projectPath,
