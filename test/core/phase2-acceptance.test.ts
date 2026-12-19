@@ -3,7 +3,7 @@
  *
  * 覆盖：
  * 1. InstanceInfo status 字段行为
- * 2. resolvePort 优先级链
+ * 2. (已移除,2026-12-19:resolvePort() 删除)选择状态诊断见 instance-router-diagnosis.test.ts
  * 3. sendToInstance HTTP 行为（mocked）
  * 4. 多代理实例隔离
  */
@@ -117,64 +117,8 @@ describe('InstanceInfo status field', () => {
   });
 });
 
-// ─── 2. resolvePort 优先级链 ────────────────────────────────────────────────
-
-describe('resolvePort priority chain', () => {
-  it('returns original port when still reachable', async () => {
-    const inst = makeInstance({ id: 'i1', port: 65001 });
-    const router = new InstanceRouter({ instances: [inst], sendToInstance: vi.fn() });
-    router.updateInstances([inst]);
-    router.autoSelect();
-    const port = await router.resolvePort();
-    expect(port).toBe(65001);
-  });
-
-  it('falls back to same-projectPath most recent heartbeat', async () => {
-    const inst1 = makeInstance({
-      id: 'i1',
-      port: 65001,
-      lastSeen: new Date(Date.now() - 60000).toISOString(),
-    });
-    const inst2 = makeInstance({
-      id: 'i2',
-      port: 65002,
-      lastSeen: new Date().toISOString(),
-    });
-    const router = new InstanceRouter({ instances: [inst1, inst2], sendToInstance: vi.fn() });
-    router.updateInstances([inst1, inst2]);
-
-    // Select i1, then simulate i1 gone
-    await router.selectInstance('i1');
-    router.updateInstances([inst2]);
-    // Re-select by projectPath (both share same projectPath)
-    router.selectInstanceByProject(inst1.projectPath!);
-
-    const port = await router.resolvePort();
-    expect(port).toBe(65002);
-  });
-
-  it('falls back to single available instance', async () => {
-    const inst = makeInstance({ id: 'i1', port: 65001, projectPath: '/other-project' });
-    const router = new InstanceRouter({ instances: [inst], sendToInstance: vi.fn() });
-    router.updateInstances([inst]);
-    router.autoSelect();
-    const port = await router.resolvePort();
-    expect(port).toBe(65001);
-  });
-
-  it('returns null when no matching instance', async () => {
-    const inst1 = makeInstance({ id: 'i1', port: 65001, projectPath: '/proj-a' });
-    const inst2 = makeInstance({ id: 'i2', port: 65002, projectPath: '/proj-b' });
-    const router = new InstanceRouter({ instances: [inst1], sendToInstance: vi.fn() });
-    router.updateInstances([inst1]);
-    router.autoSelect();
-
-    // Now inst1 gone, inst2 is different project
-    router.updateInstances([inst2]);
-    const port = await router.resolvePort();
-    expect(port).toBeNull();
-  });
-});
+// 2026-12-19:resolvePort() 已删(带回退链的端口解析,生产从未使用),原第 2 节「resolvePort 优先级链」的
+// 用例随之移除;选择状态诊断与没选上时的报文见 test/core/instance-router-diagnosis.test.ts。
 
 // ─── 3. sendToInstance HTTP 行为（mocked） ────────────────────────────────────
 
@@ -288,7 +232,7 @@ describe('sendToInstance HTTP', () => {
     const inst = makeInstance({ id: 'i1', port: 9081 });
     const send = buildSendToInstance();
     const router = new InstanceRouter({ instances: [inst], sendToInstance: send });
-    router.autoSelect();
+    await router.selectInstance('i1');
 
     const result = await router.route('game_query', { action: 'ping' });
     // route returns ToolResult (not error string)
@@ -340,8 +284,8 @@ describe('Multi-agent instance isolation', () => {
     // Both agents select the same instance
     const agentA = agentCtx.getOrCreate('agent-A');
     const agentB = agentCtx.getOrCreate('agent-B');
-    routerA.autoSelect();
-    routerB.autoSelect();
+    await routerA.selectInstance('i1');
+    await routerB.selectInstance('i1');
     agentA.selectedInstance = { type: 'port', value: '9081' };
     agentB.selectedInstance = { type: 'port', value: '9081' };
 

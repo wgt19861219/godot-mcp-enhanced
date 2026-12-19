@@ -47,7 +47,7 @@ import { findGodot, clearGodotPathCache, getCachedGodotPath } from './core/godot
 import { setOnGroupsChanged, setConnectionStatusProvider, setReconnectEditor, buildConnectionStatus, buildReconnectEditor } from './tools/manage-tools.js';
 import { setGetContextConnectionProvider, setEditorSceneProvider } from './tools/get-context.js';
 import { InstanceManager, buildInstanceInfo } from './core/instance-manager.js';
-import { InstanceRouter, type RouterDependencies } from './core/instance-router.js';
+import { InstanceRouter, buildNoSelectionResult, type RouterDependencies } from './core/instance-router.js';
 import { setInstanceManager, setInstanceRouter } from './tools/instance-tools.js';
 import { cancelAndAwaitWorkingRun, getRun, listRuns, requestCancel, setTerminalNotifier } from './tools/qa/registry.js';
 import { toWireTask, toTaskPayload, assertTaskWire } from './tools/qa/task-view.js';
@@ -506,36 +506,22 @@ export class GodotServer {
     } catch (err) {
       getLogger().warn('instance', `Multi-instance receiver failed to start (send-side still works): ${err instanceof Error ? err.message : err}`);
     }
-    const sendToInstance: RouterDependencies['sendToInstance'] = async (instance, toolName, args) => {
-      // 安全：拒绝非法 tool name（防路径注入）
-      if (!/^[a-zA-Z_][a-zA-Z0-9_]*$/.test(toolName)) {
-        return {
-          content: [{ type: 'text' as const, text: `Invalid tool name: ${toolName}` }],
-          isError: true,
-        };
+    // 2026-12-19(五仓库借鉴点定向深挖 第 10 条):这段是动态路由的发送依赖,由 router.route() 调用。
+    // 失败语义与改造前的 sender 一致——HTTP 非 2xx 返回带状态码的结果,网络异常原样抛给上层
+    // (godot_advanced_tool 按异常分类),不吞成普通结果。路由名的合法字符校验在 sender 入口。
+    const sendToInstance: RouterDependencies['sendToInstance'] = async (instance, route, toolArgs) => {
+      const url = `http://127.0.0.1:${instance.port}/api/${route}`;
+      const response = await fetch(url, {
+        method: 'POST',
+        headers: buildAuthHeaders(instance.id),
+        body: JSON.stringify(toolArgs),
+        signal: AbortSignal.timeout(forwardTimeoutMs),
+      });
+      if (!response.ok) {
+        return { content: [{ type: 'text' as const, text: `Dynamic route ${route} error: HTTP ${response.status}` }], isError: true };
       }
-      const url = `http://127.0.0.1:${instance.port}/api/${toolName}`;
-      try {
-        const response = await fetch(url, {
-          method: 'POST',
-          headers: buildAuthHeaders(instance.id),
-          body: JSON.stringify(args),
-          signal: AbortSignal.timeout(forwardTimeoutMs),
-        });
-        if (!response.ok) {
-          return {
-            content: [{ type: 'text' as const, text: `Instance ${instance.id} error: HTTP ${response.status}` }],
-            isError: true,
-          };
-        }
-        const data = await response.json();
-        return { content: [{ type: 'text' as const, text: JSON.stringify(data, null, 2) }] };
-      } catch (err) {
-        return {
-          content: [{ type: 'text' as const, text: `Instance ${instance.id} unreachable: ${err instanceof Error ? err.message : String(err)}` }],
-          isError: true,
-        };
-      }
+      const data = await response.json();
+      return { content: [{ type: 'text' as const, text: JSON.stringify(data, null, 2) }] };
     };
     const router = new InstanceRouter({
       instances: await manager.loadFromRegistry(),
@@ -549,22 +535,19 @@ export class GodotServer {
       if (!/^[a-zA-Z0-9\-/]+$/.test(route)) {
         return { content: [{ type: 'text' as const, text: 'Invalid route: access denied' }], isError: true };
       }
-      const selected = router.getSelectedInstance();
-      if (!selected) {
-        return { content: [{ type: 'text' as const, text: 'No instance selected for dynamic routing.' }], isError: true };
+      // 2026-12-19:经 router.route() 发送——在途计数与切换排空从此在生产路径上生效。没选上时
+      // route() 返回一句说明,这里换成带实例清单与下一步的完整报文(区分「从没选过」与「所选实例已消失」)。
+      const notRouted = await router.route(route, toolArgs);
+      if (typeof notRouted !== 'string') return notRouted;
+      const diagnosis = router.getSelectionDiagnosis();
+      if (diagnosis.state === 'selected') {
+        // 切换进行中(route() 的排空保护):稍后重试即可。
+        return { content: [{ type: 'text' as const, text: notRouted }], isError: true };
       }
-      const url = `http://127.0.0.1:${selected.port}/api/${route}`;
-      const response = await fetch(url, {
-        method: 'POST',
-        headers: buildAuthHeaders(selected.id),
-        body: JSON.stringify(toolArgs),
-        signal: AbortSignal.timeout(forwardTimeoutMs),
+      return buildNoSelectionResult(diagnosis, manager.getAllInstances(), {
+        selectVisible: !!this.dispatcher?.getFilteredTools().some(t => t.name === 'godot_select_instance'),
+        toolArgs,
       });
-      if (!response.ok) {
-        return { content: [{ type: 'text' as const, text: `Dynamic route ${route} error: HTTP ${response.status}` }], isError: true };
-      }
-      const data = await response.json();
-      return { content: [{ type: 'text' as const, text: JSON.stringify(data, null, 2) }] };
     });
     getLogger().info('instance', 'Multi-instance mode enabled');
   }

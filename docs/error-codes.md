@@ -27,6 +27,7 @@
 | BUSY | guard | true | 资源占用中（会话/实例忙，稍候重试） | 等占用方完成或 stop_project 后再试 |
 | MEMGUARD_LOW_WATER | resource | true | 内存水位不足拒 spawn（内存治理准入） | stop_project/关空闲 Godot 释放内存后重试 |
 | MEMGUARD_BUDGET | resource | true | 声明内存预算已占满拒 spawn（内存治理准入） | 等租约释放（进程退出/stop_project）后重试 |
+| INSTANCE_NOT_SELECTED | validation | true | 多实例动态路由：未选择实例，或所选实例已从清单消失（报文带 `instances` 清单） | 候选唯一时照 `next_call` 选实例后重发；多候选时按 `instances` 清单选；`godot_select_instance` 不可见时先照 `next_call` 启用 `multi_instance` 组 |
 | MEMGUARD_INSTANCE_CAP | resource | true | 机器 Godot 实例数达上限拒 spawn（内存治理准入） | 关闭空闲 Godot 实例后重试 |
 
 ## 确定性失败（retryable=false）

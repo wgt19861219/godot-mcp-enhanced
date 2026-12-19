@@ -4,10 +4,20 @@
  *
  * Routes tool requests to the currently selected Godot instance.
  * Instance switching is atomic: in-flight requests complete before the switch.
+ *
+ * 2026-12-19(五仓库借鉴点定向深挖 第 10 条):
+ *  - route() 接入生产路径(GodotServer 的动态路由 sender 经它发送)。此前 sender 绕过 route()
+ *    直接取选中实例发请求,这里维护的在途计数与切换排空在生产里是空的。
+ *  - 删掉只有测试在调的 autoSelect()(单实例时自动选中,与「当前指针从不被隐式移动」相悖)
+ *    与 resolvePort()(带回退链的端口解析,生产从未使用)。
+ *  - 记住「选中的实例已消失」,没选上时能区分两种情形(getSelectionDiagnosis);报文带
+ *    实例清单与一条可直接发出的下一步(buildNoSelectionResult)。
  */
 
 import type { InstanceInfo } from './instance-manager.js';
 import type { ToolResult } from '../types.js';
+import { errorResult } from '../types.js';
+import { opsError, type NextCall } from './shared/errors.js';
 
 export interface RouterDependencies {
   instances: InstanceInfo[];
@@ -15,11 +25,19 @@ export interface RouterDependencies {
   onInstanceChanged?: (instance: InstanceInfo | null) => void;
 }
 
+/** 当前选择的状态:从没选过 / 选中的实例已从清单消失(附其信息) / 已选中。 */
+export type SelectionDiagnosis =
+  | { state: 'none' }
+  | { state: 'lost'; lost: InstanceInfo }
+  | { state: 'selected' };
+
 export class InstanceRouter {
   private deps: RouterDependencies;
   /** H-01: O(1) lookup cache, rebuilt on updateInstances() */
   private instanceMap = new Map<string, InstanceInfo>();
   private selectedId: string | null = null;
+  /** 选中的实例从清单里消失后记住它,直到重新选中(只用于诊断,不参与路由)。 */
+  private lostSelection: InstanceInfo | null = null;
   private inflightCount = 0;
   private inflightZeroResolve: (() => void) | null = null;
   /** I-11: Draining flag — blocks new route() calls while selectInstance waits for in-flight to drain. */
@@ -46,20 +64,11 @@ export class InstanceRouter {
     return this.instanceMap.get(this.selectedId) ?? null;
   }
 
-  /**
-   * Auto-select instance based on count:
-   * - 0 instances → null
-   * - 1 instance → auto-select
-   * - 2+ instances → null (requires explicit selection)
-   */
-  autoSelect(): string | null {
-    if (this.deps.instances.length === 1) {
-      const inst = this.deps.instances[0];
-      if (!inst) return null;
-      this.selectedId = inst.id;
-      return this.selectedId;
-    }
-    return null;
+  /** 当前选择的状态:从没选过 / 选中的实例已消失 / 已选中(2026-12-19)。 */
+  getSelectionDiagnosis(): SelectionDiagnosis {
+    if (this.selectedId && this.instanceMap.has(this.selectedId)) return { state: 'selected' };
+    if (this.lostSelection) return { state: 'lost', lost: this.lostSelection };
+    return { state: 'none' };
   }
 
   /** Select instance by id. Throws if not found. */
@@ -93,6 +102,7 @@ export class InstanceRouter {
       }
       const prev = this.selectedId;
       this.selectedId = id;
+      this.lostSelection = null;
       if (prev !== id) {
         this.deps.onInstanceChanged?.(current);
       }
@@ -112,6 +122,7 @@ export class InstanceRouter {
     if (!inst) return null;
     const prev = this.selectedId;
     this.selectedId = inst.id;
+    this.lostSelection = null;
     if (prev !== inst.id) {
       this.deps.onInstanceChanged?.(inst);
     }
@@ -124,7 +135,10 @@ export class InstanceRouter {
       return 'Instance switch in progress. Please retry after the switch completes.';
     }
     if (!this.selectedId) {
-      return 'No instance selected. Use godot_select_instance first.';
+      // 选中的实例已从清单消失(updateInstances 清空选择时记下)与从没选过,提示不同。
+      return this.lostSelection
+        ? 'Selected instance no longer available. Use godot_list_instances to discover.'
+        : 'No instance selected. Use godot_select_instance first.';
     }
     const instance = this.instanceMap.get(this.selectedId);
     if (!instance) {
@@ -144,48 +158,91 @@ export class InstanceRouter {
     }
   }
 
-  /**
-   * Resolve the best port for the selected instance using a priority chain:
-   * 1. Original port still alive (same id + port in current instances)
-   * 2. Same projectPath — pick most recent heartbeat
-   * 3. Single instance available — use its port
-   * 4. No match — null
-   */
-  async resolvePort(): Promise<number | null> {
-    const selected = this.getSelectedInstance();
-    if (!selected) return null;
-
-    // 1. Original port still alive — use it
-    const current = this.deps.instances.find(i => i.port === selected.port);
-    if (current && current.id === selected.id) {
-      return selected.port;
-    }
-
-    // 2. Same projectPath — pick most recent heartbeat
-    const sameProject = this.deps.instances
-      .filter(i => i.projectPath === selected.projectPath)
-      .sort((a, b) => Date.parse(b.lastSeen) - Date.parse(a.lastSeen));
-
-    if (sameProject.length > 0) {
-      return sameProject[0]!.port;
-    }
-
-    // 3. Single instance available
-    if (this.deps.instances.length === 1) {
-      return this.deps.instances[0]!.port;
-    }
-
-    // 4. No match
-    return null;
-  }
-
   /** Update the available instances list (e.g. after rediscovery). */
   updateInstances(instances: InstanceInfo[]): void {
+    // 先记住被选中的那个(若它即将从清单里消失),供 getSelectionDiagnosis 区分「从没选过」。
+    const gone = this.selectedId ? this.instanceMap.get(this.selectedId) ?? null : null;
     this.deps.instances = instances;
     this.rebuildMap();
     // If selected instance is gone, clear selection
     if (this.selectedId && !this.instanceMap.has(this.selectedId)) {
       this.selectedId = null;
+      this.lostSelection = gone;
     }
   }
+}
+
+/** 报文里的实例条目:只带调用者选实例用得到的字段(pid、lastSeen 等内部信息不带)。 */
+function brief(i: InstanceInfo): { id: string; projectName: string; projectPath: string; port: number } {
+  return { id: i.id, projectName: i.projectName, projectPath: i.projectPath, port: i.port };
+}
+
+/** 路径比较用的归一:分隔符统一成正斜杠、去尾部分隔符;Windows 下不分大小写。 */
+function normPath(p: string): string {
+  const s = p.replace(/[\\/]+/g, '/').replace(/\/+$/, '');
+  return process.platform === 'win32' ? s.toLowerCase() : s;
+}
+
+function samePath(a: string, b: string): boolean {
+  return normPath(a) === normPath(b);
+}
+
+/** 没选上实例时的报文(2026-12-19,五仓库借鉴点定向深挖 第 10 条)。
+ *
+ * 此前线上只有一句 "No instance selected for dynamic routing."——没有实例清单,也没有下一步。
+ * 现在区分两种情形并给出可执行的下一步:
+ *  - `instances`:当前在册的实例(id、项目名、项目路径、端口);
+ *  - `next_call`:只在候选唯一时给——① 原实例消失后同项目的新实例;② 调用参数里的
+ *    `project_path` 唯一命中的实例;③ 从没选过且只有一个实例。候选不唯一时不猜(当前指针从不被
+ *    隐式移动),改在 `suggestion` 里让调用者按清单选。
+ *  - `godot_select_instance` 不在当前工具清单里时(`multi_instance` 组未启用,默认档位就是如此),
+ *    `next_call` 改为先启用该组的 `manage_tools` 调用——否则推荐了一条调用者发不出去的调用。 */
+export function buildNoSelectionResult(
+  diagnosis: Exclude<SelectionDiagnosis, { state: 'selected' }>,
+  instances: InstanceInfo[],
+  opts: { selectVisible: boolean; toolArgs: Record<string, unknown> },
+): ToolResult {
+  const list = instances.map(brief);
+  const message = diagnosis.state === 'lost'
+    ? `Selected instance "${diagnosis.lost.projectName}" (${diagnosis.lost.id}) is no longer available.`
+    : 'No instance selected.';
+
+  let candidate: InstanceInfo | undefined;
+  if (diagnosis.state === 'lost') {
+    candidate = instances.find(i => samePath(i.projectPath, diagnosis.lost.projectPath));
+  }
+  const requested = typeof opts.toolArgs.project_path === 'string' ? opts.toolArgs.project_path.trim() : '';
+  if (!candidate && requested) {
+    const hits = instances.filter(i => samePath(i.projectPath, requested));
+    if (hits.length === 1) candidate = hits[0];
+  }
+  if (!candidate && diagnosis.state === 'none' && instances.length === 1) candidate = instances[0];
+
+  let nextCall: NextCall | undefined;
+  let suggestion: string;
+  if (!candidate) {
+    const roster = list.map(i => `${i.projectName}(id=${i.id})`).join('、');
+    suggestion = list.length === 0
+      ? '没有已登记的实例。先启动另一个开了 GODOT_MCP_MULTI_INSTANCE=true 的 server 实例,或改用本地工具。'
+      : diagnosis.state === 'lost'
+        ? `原实例已不在清单里。按项目重新选一个:godot_select_instance(instance_id="<id>")。可选:${roster}。`
+        : `有 ${list.length} 个实例,按项目选一个:godot_select_instance(instance_id="<id>")。可选:${roster}。`;
+  } else if (opts.selectVisible) {
+    nextCall = {
+      tool: 'godot_select_instance',
+      arguments: { instance_id: candidate.id },
+      reason: `选中 "${candidate.projectName}",再把刚才的调用重发一次。`,
+    };
+    suggestion = `下一步:godot_select_instance(instance_id="${candidate.id}")。`;
+  } else {
+    nextCall = {
+      tool: 'manage_tools',
+      arguments: { action: 'activate', groups: ['multi_instance'] },
+      reason: 'godot_select_instance 不在当前工具清单里(multi_instance 组未启用),先启用才能选实例。',
+    };
+    suggestion = '下一步:manage_tools(action="activate", groups=["multi_instance"]),再 godot_select_instance。';
+  }
+
+  const payload = { ...opsError('INSTANCE_NOT_SELECTED', message, { suggestion, nextCall }), instances: list };
+  return errorResult(JSON.stringify(payload, null, 2));
 }

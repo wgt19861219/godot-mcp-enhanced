@@ -52,6 +52,7 @@ export const ERROR_CODES: Readonly<Record<string, ErrorCodeSpec>> = {
   MEMGUARD_LOW_WATER:       { retryable: true, category: 'resource',   meaning: '内存水位不足拒 spawn' },
   MEMGUARD_BUDGET:          { retryable: true, category: 'resource',   meaning: '声明内存预算已占满拒 spawn' },
   MEMGUARD_INSTANCE_CAP:    { retryable: true, category: 'resource',   meaning: '机器 Godot 实例数达上限拒 spawn' },
+  INSTANCE_NOT_SELECTED:    { retryable: true, category: 'validation', meaning: '多实例动态路由:未选择实例,或所选实例已从清单消失' },
 
   // ── 确定性失败(retryable=false,按 suggestion 改参数/换路径)────────────
   INVALID_PARAMS:           { retryable: false, category: 'validation', meaning: '参数校验失败' },
