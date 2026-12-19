@@ -1,7 +1,8 @@
-// 修复批 Task 2(待实测 A):三个自有脚本在「把 GDScript 警告当成错误」的项目里也要能编译。
+// 修复批 Task 2(待实测 A):六个随包分发的脚本在「把 GDScript 警告当成错误」的项目里也要能编译。
 // MCP 自有脚本是拿到用户项目里跑的,项目的 debug/gdscript/warnings/* 对它们同样生效。
 // 2026-12-19 实测:把引擎认识的全部警告设为 2 之后,mcp_bridge.gd / inspect_node.gd / query_scene_tree.gd
 // --check-only 退出码 1,inspect_node 与 query_scene_tree 实际返回的是错误载荷(Godot 4.6.3 / 4.7.2 / 4.8 一致)。
+// 同日补测:godot_operations.gd / screenshot_capture.gd / safe_values.gd 三个在同样设置下也编译失败(四版一致),一并覆盖。
 // 没有 GODOT_PATH 时整组跳过(沿用仓库里真引擎测试的 describe.skipIf 模式)。
 
 import { describe, it, expect, beforeAll, afterAll } from 'vitest';
@@ -15,7 +16,7 @@ const GODOT_PATH = process.env.GODOT_PATH || '';
 const hasGodot = GODOT_PATH !== '' && existsSync(GODOT_PATH);
 
 const SCRIPTS_DIR = resolve(import.meta.dirname, '..', '..', 'src', 'scripts');
-const OWN_SCRIPTS = ['mcp_bridge.gd', 'inspect_node.gd', 'query_scene_tree.gd'];
+const OWN_SCRIPTS = ['mcp_bridge.gd', 'inspect_node.gd', 'query_scene_tree.gd', 'godot_operations.gd', 'screenshot_capture.gd', 'safe_values.gd'];
 
 function godot(args: string[], cwd?: string): { status: number | null; stdout: string; stderr: string } {
   const r = spawnSync(GODOT_PATH, args, { encoding: 'utf-8', timeout: 90_000, cwd, env: { ...process.env, GODOT_TEST_MODE: '1' } });
