@@ -20,10 +20,32 @@ export function opsSuccess(data: unknown, warnings: string[] = []) {
   return { success: true, data, warnings };
 }
 
+/** 结构化下一步(B8,2026-12-19,借鉴 godot-ai 的 next_call):错误结果里直接给出「下一条可以原样发出的调用」。
+ *  约定:只推荐只读或自诊断工具;只在下一步无歧义时给——要调用者在几个候选里选时不给,
+ *  改用文本 suggestion 逐个列出。与 suggestion 并存:suggestion 给人读,next_call 给客户端直接执行。 */
+export interface NextCall {
+  /** 工具名(须在当前 tools/list 里可见,否则调用者发不出去) */
+  tool: string;
+  /** 可以原样发出的调用参数 */
+  arguments?: Record<string, unknown>;
+  /** 一句话:为什么是这一条 */
+  reason: string;
+}
+
+/** opsError / opsErrorResult 的可选字段。 */
+export interface OpsErrorOptions {
+  suggestion?: string;
+  retryable?: boolean;
+  errorCategory?: string;
+  traceId?: string;
+  /** 结构化下一步;传了才输出键 next_call */
+  nextCall?: NextCall;
+}
+
 export function opsError(
   errorCode: string,
   message: string,
-  opts?: { suggestion?: string; retryable?: boolean; errorCategory?: string; traceId?: string },
+  opts?: OpsErrorOptions,
 ) {
   // 竞品综述建议⑤(2026-11-13 批 A/A1): opts.retryable/errorCategory 未显式传时按
   // ERROR_CODES 注册表(src/core/error-codes.ts)补全——显式传参优先(已带 retryable 的
@@ -44,6 +66,7 @@ export function opsError(
     error_code: errorCode,
     warnings: [] as string[],
     ...(opts?.suggestion ? { suggestion: opts.suggestion } : {}),
+    ...(opts?.nextCall ? { next_call: opts.nextCall } : {}),
     // G2: 结构化错误三元组(借鉴 xulek _err)。errorCategory 是结构化枚举(非 err.message 文本),
     // 无 PII 外传风险 — 见 tool-errors.ts PII 护栏。
     ...(retryable !== undefined ? { retryable } : {}),
@@ -55,7 +78,7 @@ export function opsError(
 export function opsErrorResult(
   errorCode: string,
   message: string,
-  opts?: { suggestion?: string; retryable?: boolean; errorCategory?: string; traceId?: string },
+  opts?: OpsErrorOptions,
 ): ToolResult {
   return errorResult(JSON.stringify(opsError(errorCode, message, opts)));
 }

@@ -12,6 +12,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - (已收口) 反馈批 Task 4(挂起)——bridge 实例归属 **0.41.1 已实现**(原 11-22 条挂账的「可见性/隔离面」):spawn 注入 owner → 心跳与 ping 透出 `ownerPid` → `resolveBridgePort` 偏好本 server 条目 → ping 归属注解 + `run_project` 响应被杀尾注(Task 4,commits 759dc487+1dc6fdc8,见 [0.41.1]),移出遗留清单;「跨 server 互杀」根因经代码求证排除,A 窗口消失的原因未定位。
 - **feat(core): 自定义组清单恒带 4 个引导工具(2026-12-19)**:`GODOT_MCP_PROFILE=navigation,tilemap` 这类自定义组清单只是组名展开,不带 `core` 时 `help`、`godot_get_context`、`manage_tools`、`confirm_and_execute` 会一起从 tools/list 消失——其他组再也启用不了,带确认令牌的操作也执行不了。现在自定义清单恒带这 4 个引导工具(只补这 4 个,不扩大调用者刻意收窄的写工具面);全是未知组名时照旧回退 `minimal` 并告警(告警点从 `ToolDispatcher` 挪到 `resolveProfile`,行为不变);7 个预设的结果不变。来源:2026-12-18《五仓库借鉴点定向深挖》第 15 条。
 - **feat(validation): `analyze_error` 可传 `project_path` 附出错行源码片段(2026-12-19)**:粘贴 Godot 报错来问时,此前不带项目上下文,分析结果里没有出错行的源码;现在 `project_path` 可选,传了就把出错行附近的片段(出错行标 `>`)附到 `ParsedError.snippet`。不传或传空白串时行为不变。来源:2026-12-18《五仓库借鉴点定向深挖》第 16 条的小改。
+- **feat(core): 错误结果可带结构化下一步 `next_call`(2026-12-19)**:`opsError` / `opsErrorResult` 新增可选项 `nextCall`,传了就在结果里输出 `next_call: { tool, arguments, reason }`——一条可以原样发出的调用,与给人读的文本 `suggestion` 并存。约定(写进 `docs/error-codes.md`):只推荐只读或自诊断工具;只在下一步没有歧义时给;`tool` 被当前 profile 滤掉时改推荐能把它启用的调用。本条只加机制,不改任何现有报错;第一个使用点是下一条多实例报错,其余 113 处文本建议不变。来源:2026-12-18《拉取结果与主线源码级深读》B8。
 
 ## [0.41.6] - 2026-12-18
 

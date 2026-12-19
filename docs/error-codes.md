@@ -69,6 +69,16 @@
 | BRIDGE_ERROR | connection | false | Bridge 请求返回错误（游戏侧处理失败） | 按消息修游戏侧状态后重试 |
 | INTERNAL | internal | false | 内部错误（PII-safe 固定兜底） | 查 server 日志定位；勿原样重试 |
 
+## 结构化下一步 `next_call`（2026-12-19）
+
+错误结果除给人读的 `suggestion` 外，可以再带一条能直接发出的调用（`src/core/shared/errors.ts` 的 `NextCall`）：
+
+```json
+{ "error_code": "INSTANCE_NOT_SELECTED", "suggestion": "…", "next_call": { "tool": "godot_select_instance", "arguments": { "instance_id": "…" }, "reason": "…" } }
+```
+
+约定：只推荐只读或自诊断工具；只在下一步没有歧义时给——要在几个候选里选时不给，改在 `suggestion` 里逐个列出；`tool` 必须在当前 `tools/list` 里可见，被 profile 滤掉时改推荐能把它启用的调用（如 `manage_tools`）。
+
 ## did-you-mean 三级机制
 
 拼错不必盲试——三层各有就近建议：
