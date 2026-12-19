@@ -10,6 +10,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - (已收口) 驱逐豁免 env `GODOT_MCP_WATCHDOG_EXEMPT` **三期已实现**(原二期 spec §L2 设计层 deferred 项)——Task 1 候选过滤(commit 0eec3f20)+ Task 2 可见性四件(见 [0.40.0]),移出遗留清单。
 - (已收口) 杀事件入 JSONL 审计通道 **四期已实现**(原二期 Task 3 终审 deferred M-3 / T3-M-3)——三类杀事件(budget_kill/evict/evict_exhausted)写 `~/.godot-mcp/machine-audit.jsonl` 并与采样通道双落(commit b7b466e4,见 [0.41.0]),移出遗留清单。
 - (已收口) 反馈批 Task 4(挂起)——bridge 实例归属 **0.41.1 已实现**(原 11-22 条挂账的「可见性/隔离面」):spawn 注入 owner → 心跳与 ping 透出 `ownerPid` → `resolveBridgePort` 偏好本 server 条目 → ping 归属注解 + `run_project` 响应被杀尾注(Task 4,commits 759dc487+1dc6fdc8,见 [0.41.1]),移出遗留清单;「跨 server 互杀」根因经代码求证排除,A 窗口消失的原因未定位。
+- **feat(core): 自定义组清单恒带 4 个引导工具(2026-12-19)**:`GODOT_MCP_PROFILE=navigation,tilemap` 这类自定义组清单只是组名展开,不带 `core` 时 `help`、`godot_get_context`、`manage_tools`、`confirm_and_execute` 会一起从 tools/list 消失——其他组再也启用不了,带确认令牌的操作也执行不了。现在自定义清单恒带这 4 个引导工具(只补这 4 个,不扩大调用者刻意收窄的写工具面);全是未知组名时照旧回退 `minimal` 并告警(告警点从 `ToolDispatcher` 挪到 `resolveProfile`,行为不变);7 个预设的结果不变。来源:2026-12-18《五仓库借鉴点定向深挖》第 15 条。
 
 ## [0.41.6] - 2026-12-18
 

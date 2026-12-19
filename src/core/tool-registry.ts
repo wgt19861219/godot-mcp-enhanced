@@ -231,6 +231,14 @@ export function expandGroups(groups: string[]): Set<string> {
   return tools;
 }
 
+/** 自定义组清单恒带的引导工具(2026-12-19,五仓库借鉴点定向深挖 第 15 条)。
+ *  自定义清单只是组名展开,不带 core 时这 4 个自诊断/自恢复工具会从 tools/list 消失:
+ *  manage_tools 是运行时启用其他组的唯一入口,confirm_and_execute 是执行带确认令牌操作的
+ *  唯一入口——被滤掉后调用者无法自救(同 2026-12-07 manage_tools 不属于任何组那次事故)。
+ *  只补这 4 个而不是整个 core 组:调用者用清单刻意收窄写工具面时不被扩大。
+ *  7 个预设都含 core 组,不经这条规则。 */
+export const BOOTSTRAP_TOOLS: ReadonlySet<string> = new Set(['help', 'godot_get_context', 'manage_tools', 'confirm_and_execute']);
+
 /** Resolve a profile name (or comma-separated group list) to a Set of tool names. */
 export function resolveProfile(profile: string): Set<string> {
   // Check if it's a known profile name
@@ -240,7 +248,15 @@ export function resolveProfile(profile: string): Set<string> {
   }
   // Treat as comma-separated group names
   const groups = profile.split(',').map(g => g.trim()).filter(Boolean);
-  return expandGroups(groups);
+  const tools = expandGroups(groups);
+  if (tools.size === 0) {
+    // 未知/拼写错的组名:一个已知组都没展开出。结果非空(恒有引导工具)后 ToolDispatcher 不再走
+    // 它的空集兜底分支,所以告警与 fail-closed 回退 minimal 挪到这里,行为与回退前一致。
+    getLogger().warn('dispatcher', `Profile "${profile}" resolved to empty set — failing closed to MINIMAL. Check for typos.`);
+    return expandGroups(PROFILES.minimal ?? ['core']);
+  }
+  for (const t of BOOTSTRAP_TOOLS) tools.add(t);
+  return tools;
 }
 
 // ─── Active groups (connection-level, not persisted) ──────────────────────────
@@ -256,7 +272,10 @@ for (const [group, def] of Object.entries(TOOL_GROUPS)) {
   }
 }
 
-/** Tools that are always allowed regardless of group state. */
+/** Tools that are always allowed regardless of group state.
+ *  恒允许只管「可调」,不管「可见」:其中 `testing` 与 `csv_to_resources` 不属于任何组(见 TOOL_GROUPS),
+ *  只在 `full` 档可见(full 模式不过 profile 过滤),其余预设与自定义清单下都进不了 tools/list
+ *  (2026-12-19 注明;体积门禁的 per-profile 统计同样不计这两个)。 */
 export const ALWAYS_ALLOWED = new Set(['manage_tools', 'confirm_and_execute', 'godot_advanced_tool', 'godot_get_context', 'testing', 'csv_to_resources']);
 
 /** Set active groups (copy-on-write). Returns previous set for comparison. */

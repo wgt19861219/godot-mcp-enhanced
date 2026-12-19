@@ -54,3 +54,32 @@ describe('G7 basic profile(默认省 context)', () => {
     expect(Object.keys(PROFILES).length).toBeGreaterThanOrEqual(7);
   });
 });
+
+// 2026-12-19(五仓库借鉴点定向深挖 第 15 条):自定义组清单只是组名展开,不会补 core——不带 core 的清单
+// 会把 help/godot_get_context/manage_tools/confirm_and_execute 一起滤出 tools/list,于是别的组再也
+// 启用不了、带确认令牌的操作也执行不了。修复:自定义清单恒带这 4 个引导工具(自诊断工具不可被
+// 裁掉);只补这 4 个而不是整个 core 组,调用者刻意收窄的写工具面不被扩大。
+describe('自定义组清单保留引导工具(2026-12-19)', () => {
+  it('自定义组清单始终带 4 个引导工具,且不扩大写工具面', () => {
+    const tools = resolveProfile(' navigation , tilemap ,');
+    for (const n of ['help', 'godot_get_context', 'manage_tools', 'confirm_and_execute']) expect(tools.has(n), n).toBe(true);
+    expect(tools.has('nav')).toBe(true);
+    expect(tools.has('tilemap')).toBe(true);
+    expect(tools.has('script')).toBe(false);
+    expect(tools.has('scene')).toBe(false);
+  });
+
+  it('清单里已有 core 时结果与组展开一致', () => {
+    expect([...resolveProfile('core,nav')].sort()).toEqual([...expandGroups(['core', 'nav'])].sort());
+  });
+
+  it('7 个预设的结果不变', () => {
+    for (const [name, groups] of Object.entries(PROFILES)) {
+      expect([...resolveProfile(name)].sort(), name).toEqual([...expandGroups(groups)].sort());
+    }
+  });
+
+  it('全是未知组名的清单回退 minimal(与 dispatcher 的 fail-closed 兜底一致)', () => {
+    expect([...resolveProfile('bogus')].sort()).toEqual([...resolveProfile('minimal')].sort());
+  });
+});
