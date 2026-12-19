@@ -38,7 +38,21 @@ export interface CommandOutcome {
 export type CommandRunner = (file: string, args: string[], timeoutMs: number) => Promise<CommandOutcome>;
 
 /** 单次查询的上限。只在降级决策点调用(每次握手至多一次),不频繁。 */
-const PROBE_TIMEOUT_MS = 8_000;
+const DEFAULT_PROBE_TIMEOUT_MS = 8_000;
+
+/** 探测超时的上限。归属核验发生在明文降级路径上,建连与认证超时都不管它(EditorConnection 在 ws 打开时
+ *  就清掉了连接定时器,bridge-client 在建连之前 await 核验),这里不留封顶的话,环境变量误设一个很大的值
+ *  会让单次查询等到没有边际——封顶的是单次查询而不是整条连接——Linux 回落路径是 ss 一次加每个 pid 一次 ps 合计可达数倍。 */
+const MAX_PROBE_TIMEOUT_MS = 60_000;
+
+/** 探测超时:GODOT_MCP_PEER_OWNER_PROBE_TIMEOUT_MS(正整数毫秒)优先,未设或非法回落默认、超过上限按上限;每次调用时读。
+ *  空闲的 Windows 上一次探测约 2~3 秒,默认值余量不到 3 倍;机器重负载时 PowerShell 冷启动加 CIM 查询可能
+ *  超过 8 秒——超时按 unknown 处理(fail-closed),旧版插件 / bridge 的明文降级随之被拒(PEER_UNVERIFIED)。 */
+function probeTimeoutMs(): number {
+  const n = Number(process.env.GODOT_MCP_PEER_OWNER_PROBE_TIMEOUT_MS);
+  if (!Number.isInteger(n) || n <= 0) return DEFAULT_PROBE_TIMEOUT_MS;
+  return Math.min(n, MAX_PROBE_TIMEOUT_MS);
+}
 
 /** probeListenerOwner 不注入 runner 时用的默认通道。导出仅供测试(2026-12-19 推送后审查补测)。 */
 export const execCommand: CommandRunner = (file, args, timeoutMs) =>
@@ -176,7 +190,7 @@ const readUidDefault: UidReader = async (pid, run) => {
       return null; // 进程已退出
     }
   }
-  const r = await run('ps', ['-o', 'uid=', '-p', String(pid)], PROBE_TIMEOUT_MS);
+  const r = await run('ps', ['-o', 'uid=', '-p', String(pid)], probeTimeoutMs());
   return r.ok ? parsePsUid(r.stdout) : null;
 };
 
@@ -332,7 +346,7 @@ export async function probePosix(
     }
   }
   if (opts.useSs) {
-    const ss = await run('ss', ['-tlnpH', `sport = :${port}`], PROBE_TIMEOUT_MS);
+    const ss = await run('ss', ['-tlnpH', `sport = :${port}`], probeTimeoutMs());
     if (ss.ok) {
       const parsed = parseSsListeners(ss.stdout);
       if (parsed.hasUnattributed || parsed.pids.length === 0) return 'unknown';
@@ -346,7 +360,7 @@ export async function probePosix(
     }
   }
   // macOS 主路径(或 Linux /proc/net 与 ss 均不可用):一次 lsof -Fpun 同时取 uid 与监听地址
-  const lsof = await run('lsof', ['-nP', `-iTCP:${port}`, '-sTCP:LISTEN', '-Fpun'], PROBE_TIMEOUT_MS);
+  const lsof = await run('lsof', ['-nP', `-iTCP:${port}`, '-sTCP:LISTEN', '-Fpun'], probeTimeoutMs());
   if (!lsof.ok) return 'unknown';
   return parseLsofListeners(lsof.stdout, port, me);
 }
@@ -358,7 +372,7 @@ export async function probeListenerOwner(port: number, run: CommandRunner = exec
   if (!isValidPort(port)) return 'unknown';
   try {
     if (process.platform === 'win32') {
-      const r = await run(windowsPowerShellPath(), buildWindowsProbeArgs(port), PROBE_TIMEOUT_MS);
+      const r = await run(windowsPowerShellPath(), buildWindowsProbeArgs(port), probeTimeoutMs());
       return r.ok ? parseWindowsVerdict(r.stdout) : 'unknown';
     }
     const me = typeof process.getuid === 'function' ? process.getuid() : undefined;

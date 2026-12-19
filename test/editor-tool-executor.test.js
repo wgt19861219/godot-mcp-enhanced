@@ -4,6 +4,17 @@ import { registerTools, clearRegistry } from '../src/core/tool-registry.js';
 import { WebSocketServer } from 'ws';
 import { EditorConnection } from '../src/core/EditorConnection.js';
 
+// 明文降级前的对端归属核验(2026-12-07):下面真实 WS 用例的假插件对 auth_begin 回的是不带 challenge 的
+// result,真实 EditorConnection 必走明文降级,每次都真查一次端口监听进程的归属(Windows 上起 PowerShell,
+// 全量负载下会超过 8 秒上限 → PEER_UNVERIFIED → 用例失败:docs/flaky-watchlist.md 的 FLAKY-012)。
+// 这里一律替身为"当前用户"(self),与 test/editor-connection.test.js 同款;归属核验自身的用例在
+// test/editor-connection.test.js 与 test/core/port-listener-owner.test.ts。
+const { mockProbeOwner } = vi.hoisted(() => ({ mockProbeOwner: vi.fn(async () => 'self') }));
+vi.mock('../src/core/port-listener-owner.js', () => ({
+  probeListenerOwner: mockProbeOwner,
+  PEER_UNVERIFIED: 'PEER_UNVERIFIED',
+}));
+
 describe('EditorToolExecutor existing tests (real WS)', () => {
   let wss;
   let port;

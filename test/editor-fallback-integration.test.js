@@ -70,6 +70,18 @@ vi.mock('../src/core/process-state.js', async (importOriginal) => {
 
 // ─── 不 mock EditorConnection / EditorToolExecutor / HealthMonitor ───────────
 // 真实接线是本集成测试的核心价值（现有 godot-server.test.js 用 mock 绕过真实重连）。
+// ─── Mock port-listener-owner(归属核验替身为"当前用户")────────────────────────
+// 真实 EditorConnection 是本集成测试的核心(见下),不 mock;但假 WSS 对 auth_begin 回的是不带
+// challenge 的 result,连接必走明文降级,每次都真查端口监听进程的归属(Windows 起 PowerShell,全量
+// 负载下会超过 8 秒上限 → PEER_UNVERIFIED → 认证失败即降级 headless,用例报
+// expected 'headless' to be 'editor':docs/flaky-watchlist.md 的 FLAKY-008 / FLAKY-012)。
+// 替身只换归属查询这一步,握手、认证降级、重连与降级接线都仍走真实代码。
+const { mockProbeOwner } = vi.hoisted(() => ({ mockProbeOwner: vi.fn(async () => 'self') }));
+vi.mock('../src/core/port-listener-owner.js', () => ({
+  probeListenerOwner: mockProbeOwner,
+  PEER_UNVERIFIED: 'PEER_UNVERIFIED',
+}));
+
 import { GodotServer } from '../src/GodotServer.js';
 
 // ─── SUT ──────────────────────────────────────────────────────────────────────

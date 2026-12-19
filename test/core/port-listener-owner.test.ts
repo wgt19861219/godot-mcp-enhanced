@@ -1,7 +1,7 @@
 // 2026-12-07 对端归属核验模块的单元测试:纯解析函数 + 注入命令执行的判定逻辑。
 // 不依赖本机有没有 PowerShell / lsof / ss / ps(平台与命令结果全部注入)。
 // 真实环境冒烟默认跳过,设 GODOT_MCP_E2E_PEER_OWNER=1 才跑(见文件末尾)。
-import { describe, it, expect, vi, afterEach } from 'vitest';
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { createServer, type AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -155,6 +155,42 @@ describe('probeListenerOwner(Windows 分支,注入命令执行)', () => {
       expect(await probeListenerOwner(bad, run)).toBe('unknown');
     }
     expect(run).not.toHaveBeenCalled();
+  });
+});
+
+// 探测超时覆盖(2026-12-19 全维度审查 M-1):默认 8 秒在机器重负载下不够用,留一个 env 出口。
+// 断言的是「传给命令通道的超时」,不起任何子进程。
+describe('probeListenerOwner 探测超时(GODOT_MCP_PEER_OWNER_PROBE_TIMEOUT_MS)', () => {
+  const ENV = 'GODOT_MCP_PEER_OWNER_PROBE_TIMEOUT_MS';
+  let saved: string | undefined;
+
+  beforeEach(() => { saved = process.env[ENV]; });
+  afterEach(() => {
+    if (saved === undefined) delete process.env[ENV];
+    else process.env[ENV] = saved;
+  });
+
+  /** 走一次 Windows 分支,返回传给命令通道的超时(毫秒)。 */
+  async function timeoutPassed(): Promise<number | undefined> {
+    stubPlatform('win32');
+    const run = vi.fn<CommandRunner>(async () => ok('self'));
+    await probeListenerOwner(9090, run);
+    return run.mock.calls[0]?.[2];
+  }
+
+  it('未设 → 默认 8000;设了正整数 → 用它;空串 / 非数字 / 零 / 负数 / 小数 → 回落默认、超过上限 → 按 60000', async () => {
+    delete process.env[ENV];
+    expect(await timeoutPassed()).toBe(8_000);
+    process.env[ENV] = '20000';
+    expect(await timeoutPassed()).toBe(20_000);
+    for (const bad of ['', 'abc', '0', '-5', '1.5']) {
+      process.env[ENV] = bad;
+      expect(await timeoutPassed(), `env=${JSON.stringify(bad)}`).toBe(8_000);
+    }
+    process.env[ENV] = '60000';
+    expect(await timeoutPassed()).toBe(60_000);
+    process.env[ENV] = '3600000';
+    expect(await timeoutPassed()).toBe(60_000);
   });
 });
 
