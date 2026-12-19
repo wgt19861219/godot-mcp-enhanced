@@ -144,5 +144,35 @@ describe('instance-tools', () => {
       expect(router.updateInstances).toHaveBeenCalledBefore(router.selectInstance);
       expect(parsed.success).toBe(true);
     });
+
+    // 内置代码审查(2026-12-19,high)Important-2:排空超时是「稍后重试就好」,与「实例不存在」分开报。
+    it('选实例时在途请求没排空:报 BUSY(可重试)', async () => {
+      setInstanceManager(makeManager([testInstance]));
+      const { RouterDrainTimeoutError } = await import('../../src/core/instance-router.js');
+      const router = makeRouter(null);
+      const selectMock = router.selectInstance as unknown as ReturnType<typeof vi.fn>;
+      selectMock.mockRejectedValueOnce(
+        new RouterDrainTimeoutError('selectInstance timed out: 1 in-flight requests still pending after 31s'),
+      );
+      setInstanceRouter(router);
+
+      const result = await handleTool('godot_select_instance', { instance_id: 'uuid-1' }, mockCtx);
+      const parsed = JSON.parse((result?.content?.[0] as { text?: string } | undefined)?.text);
+      expect(parsed.success).toBe(false);
+      expect(parsed.error_code).toBe('BUSY');
+      expect(parsed.retryable).toBe(true);
+    });
+
+    it('选实例期间目标被移除:仍报 SELECT_FAILED,不可重试', async () => {
+      setInstanceManager(makeManager([testInstance]));
+      const router = makeRouter(null);
+      (router.selectInstance as unknown as ReturnType<typeof vi.fn>).mockRejectedValueOnce(new Error('Instance removed during select: uuid-1'));
+      setInstanceRouter(router);
+
+      const result = await handleTool('godot_select_instance', { instance_id: 'uuid-1' }, mockCtx);
+      const parsed = JSON.parse((result?.content?.[0] as { text?: string } | undefined)?.text);
+      expect(parsed.error_code).toBe('SELECT_FAILED');
+      expect(parsed.retryable).toBe(false);
+    });
   });
 });

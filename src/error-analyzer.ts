@@ -220,10 +220,11 @@ function parseLocation(lines: string[], startIdx: number): ParsedLocation {
   for (let i = startIdx + 1; i < Math.min(startIdx + 3, lines.length); i++) {
     const line = lines[i]!.trim();
 
-    // at: <函数上下文> (<文件>:<行>)——Godot 4 解析错误、运行期脚本错误与引擎自身错误的现行写法:
+    // at: <函数上下文> (<文件>:<行>)——Godot 4 解析错误、运行期脚本错误与引擎自身错误的现行写法(函数名可带空格,
+    // lambda 帧是 <anonymous lambda>):
     //   at: GDScript::reload (res://player.gd:4) / at: _init (res://player.gd:5) / at: get_node (scene/main/node.cpp:1975)
     // (2026-12-19 实测补:此前落到下面那条通用规则,整段被当成文件名、行号为空,源码片段附不上)
-    const atCtx = line.match(/^(?:at|in):\s*(?:(\S+)\s+)?\((.+?):(\d+)\)$/);
+    const atCtx = line.match(/^(?:at|in):\s*(?:(.+?)\s+)?\((.+?):(\d+)\)$/);
     if (atCtx) {
       if (atCtx[1]) result.func = atCtx[1].split('::').pop();
       result.file = atCtx[2]!.trim();

@@ -47,7 +47,7 @@ import { findGodot, clearGodotPathCache, getCachedGodotPath } from './core/godot
 import { setOnGroupsChanged, setConnectionStatusProvider, setReconnectEditor, buildConnectionStatus, buildReconnectEditor } from './tools/manage-tools.js';
 import { setGetContextConnectionProvider, setEditorSceneProvider } from './tools/get-context.js';
 import { InstanceManager, buildInstanceInfo } from './core/instance-manager.js';
-import { InstanceRouter, buildNoSelectionResult, type RouterDependencies } from './core/instance-router.js';
+import { InstanceRouter, buildNoSelectionResult, buildSwitchInProgressResult, type RouterDependencies } from './core/instance-router.js';
 import { gateAnthropicToolMeta, resolveRequestProtocolVersion } from './core/tool-meta-gate.js';
 import { setInstanceManager, setInstanceRouter } from './tools/instance-tools.js';
 import { cancelAndAwaitWorkingRun, getRun, listRuns, requestCancel, setTerminalNotifier } from './tools/qa/registry.js';
@@ -530,6 +530,8 @@ export class GodotServer {
     const router = new InstanceRouter({
       instances: await manager.loadFromRegistry(),
       sendToInstance,
+      // 排空上限对齐转发超时:在途的动态路由最长要跑一个转发超时,等得比它短必然超时(内置代码审查 Important-2)。
+      drainTimeoutMs: forwardTimeoutMs + 1_000,
     });
     setInstanceManager(manager);
     setInstanceRouter(router);
@@ -545,8 +547,8 @@ export class GodotServer {
       if (typeof notRouted !== 'string') return notRouted;
       const diagnosis = router.getSelectionDiagnosis();
       if (diagnosis.state === 'selected') {
-        // 切换进行中(route() 的排空保护):稍后重试即可。
-        return { content: [{ type: 'text' as const, text: notRouted }], isError: true };
+        // 切换进行中(route() 的排空保护):瞬态错误,按契约报 BUSY + retryable。
+        return buildSwitchInProgressResult();
       }
       return buildNoSelectionResult(diagnosis, manager.getAllInstances(), {
         selectVisible: !!this.dispatcher?.getFilteredTools().some(t => t.name === 'godot_select_instance'),

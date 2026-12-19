@@ -53,6 +53,8 @@ export const ERROR_CODES: Readonly<Record<string, ErrorCodeSpec>> = {
   MEMGUARD_BUDGET:          { retryable: true, category: 'resource',   meaning: '声明内存预算已占满拒 spawn' },
   MEMGUARD_INSTANCE_CAP:    { retryable: true, category: 'resource',   meaning: '机器 Godot 实例数达上限拒 spawn' },
   INSTANCE_NOT_SELECTED:    { retryable: true, category: 'validation', meaning: '多实例动态路由:未选择实例,或所选实例已从清单消失' },
+  INSTANCE_NOT_FOUND:       { retryable: false, category: 'validation', meaning: '多实例:要选的实例 id 不在清单里' },
+  SELECT_FAILED:            { retryable: false, category: 'validation', meaning: '多实例:选择实例期间目标被移除(实例不存在报的是 INSTANCE_NOT_FOUND);在途请求未排空另报 BUSY' },
 
   // ── 确定性失败(retryable=false,按 suggestion 改参数/换路径)────────────
   INVALID_PARAMS:           { retryable: false, category: 'validation', meaning: '参数校验失败' },

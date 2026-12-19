@@ -13,6 +13,7 @@ import { textResult, structuredResult, getErrorMessage } from '../types.js';
 import { opsSuccess, opsError } from './shared.js';
 import type { InstanceManager } from '../core/instance-manager.js';
 import type { InstanceRouter } from '../core/instance-router.js';
+import { RouterDrainTimeoutError } from '../core/instance-router.js';
 
 // ─── Module-level state (set by GodotServer during initialization) ──────────
 
@@ -170,7 +171,9 @@ async function handleSelectInstance(args: Record<string, unknown>): Promise<Tool
       },
     })));
   } catch (err) {
-    return textResult(JSON.stringify(opsError('SELECT_FAILED', getErrorMessage(err))));
+    // 排空超时是「稍后重试就好」:报已登记的 BUSY(可重试)。实例不存在在走到这里之前就已拒绝(INSTANCE_NOT_FOUND);
+    // 走到这里还没排空以外的失败(如等排空期间目标实例被移除)仍报 SELECT_FAILED。
+    return textResult(JSON.stringify(opsError(err instanceof RouterDrainTimeoutError ? 'BUSY' : 'SELECT_FAILED', getErrorMessage(err))));
   }
 }
 

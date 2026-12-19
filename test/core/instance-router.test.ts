@@ -1,7 +1,6 @@
 import { describe, it, expect, vi } from 'vitest';
 import {
   InstanceRouter,
-  type RouterDependencies,
 } from '../../src/core/instance-router.js';
 import type { InstanceInfo } from '../../src/core/instance-manager.js';
 
@@ -164,6 +163,42 @@ describe('InstanceRouter', () => {
       // onInstanceChanged must NOT fire with the stale uuid-2
       // (前置 selectInstance('uuid-1') 合法触发 uuid-1 首次选中通知,不算 TOCTOU)
       expect(onInstanceChanged).not.toHaveBeenCalledWith(expect.objectContaining({ id: 'uuid-2' }));
+    });
+
+    // 内置代码审查(2026-12-19,high)Important-2:route() 接入生产路径后,排空上限与并发选实例第一次真正生效。
+    it('排空上限可配:在途请求到点没排空时抛带 BUSY 码的错误,超时后排空标志复位', async () => {
+      const inst1 = makeInstance({ id: 'uuid-1', port: 9081 });
+      const inst2 = makeInstance({ id: 'uuid-2', port: 9082 });
+      let resolveHang: () => void = () => {};
+      const mockSend = vi.fn()
+        .mockImplementationOnce(() => new Promise<void>(r => { resolveHang = r; }))
+        .mockResolvedValue({ content: [] });
+      const router = new InstanceRouter({ instances: [inst1, inst2], sendToInstance: mockSend, drainTimeoutMs: 30 });
+      await router.selectInstance('uuid-1');
+      const reqPromise = router.route('game_query', { action: 'ping' });
+
+      await expect(router.selectInstance('uuid-2')).rejects.toMatchObject({ code: 'BUSY', message: expect.stringContaining('timed out') });
+      // 超时后排空标志已复位:新的路由调用不再被「切换进行中」挡住
+      expect(await router.route('game_query', { action: 'ping' })).toEqual({ content: [] });
+      resolveHang();
+      await reqPromise;
+    });
+
+    it('并发两次选实例:都等到在途请求排空,不互相覆盖等待', async () => {
+      const inst1 = makeInstance({ id: 'uuid-1', port: 9081 });
+      const inst2 = makeInstance({ id: 'uuid-2', port: 9082 });
+      let resolveSend: () => void = () => {};
+      const mockSend = vi.fn().mockImplementation(() => new Promise<void>(r => { resolveSend = r; }));
+      const router = new InstanceRouter({ instances: [inst1, inst2], sendToInstance: mockSend, drainTimeoutMs: 300 });
+      await router.selectInstance('uuid-1');
+      const reqPromise = router.route('game_query', { action: 'ping' });
+      const first = router.selectInstance('uuid-2');
+      const second = router.selectInstance('uuid-2');
+
+      resolveSend();
+      await reqPromise;
+      await Promise.all([first, second]);
+      expect(router.getSelectedId()).toBe('uuid-2');
     });
 
   });

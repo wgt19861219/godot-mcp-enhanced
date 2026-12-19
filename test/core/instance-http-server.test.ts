@@ -357,8 +357,10 @@ describe('C4: GODOT_MCP_FORWARD_TIMEOUT_MS env 可配', () => {
     expect(src).not.toContain('AbortSignal.timeout(30000)');
     const uses = src.match(/AbortSignal\.timeout\(forwardTimeoutMs\)/g) ?? [];
     expect(uses.length).toBe(1); // sendToInstance 一处（动态路由与 router 共用）
-    // 文件里每个 fetch 都配这处超时（防以后再添一条不带超时的转发）
-    const fetches = src.match(/\bfetch\(/g) ?? [];
+    // 文件里每个真实的 fetch 调用都配这处超时（防以后再添一条不带超时的转发）。
+    // 先剥掉注释再数，免得注释里出现一个 fetch( 就误报。
+    const code = src.replace(/\/\*[\s\S]*?\*\//g, '').replace(/^\s*\/\/.*$/gm, '');
+    const fetches = code.match(/\bfetch\(/g) ?? [];
     expect(fetches.length).toBe(uses.length);
     expect(src).toContain('resolveForwardTimeoutMs()');
     // receiver 侧 DEFAULT_FORWARD_TIMEOUT_MS 常量本身仍在（resolveForwardTimeoutMs 的回落基准），

@@ -1,5 +1,5 @@
 import { describe, it, expect, vi } from 'vitest';
-import { InstanceRouter, buildNoSelectionResult } from '../../src/core/instance-router.js';
+import { InstanceRouter, buildNoSelectionResult, buildSwitchInProgressResult } from '../../src/core/instance-router.js';
 import type { InstanceInfo } from '../../src/core/instance-manager.js';
 import type { ToolResult } from '../../src/types.js';
 
@@ -128,5 +128,26 @@ describe('buildNoSelectionResult(2026-12-19)', () => {
     expect(e.next_call).toBeUndefined();
     expect(e.suggestion).toContain('a2');
     expect(e.suggestion).toContain('a3');
+  });
+
+  // 内置代码审查(2026-12-19,high)Important-1:候选不唯一时同样要看 godot_select_instance 调不调得到。
+  it('未选、2 实例、无命中、godot_select_instance 不可见:next_call 改为先启用 multi_instance 组,清单照列', () => {
+    const e = parse(buildNoSelectionResult({ state: 'none' }, [a, b], { selectVisible: false, toolArgs: {} }));
+    expect(e.next_call?.tool).toBe('manage_tools');
+    expect(e.next_call?.arguments).toEqual({ action: 'activate', groups: ['multi_instance'] });
+    expect(e.suggestion).toContain('a');
+    expect(e.suggestion).toContain('b');
+    expect(e.suggestion).not.toMatch(/下一步:godot_select_instance/);
+  });
+});
+
+describe('buildSwitchInProgressResult(2026-12-19)', () => {
+  it('切换进行中:报 BUSY、可重试,带稍后重发的提示,不给 next_call', () => {
+    const e = parse(buildSwitchInProgressResult());
+    expect(e.error_code).toBe('BUSY');
+    expect(e.retryable).toBe(true);
+    expect(e.error).toContain('switch in progress');
+    expect(typeof e.suggestion).toBe('string');
+    expect(e.next_call).toBeUndefined();
   });
 });

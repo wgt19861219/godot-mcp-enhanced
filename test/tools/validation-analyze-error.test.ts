@@ -108,4 +108,15 @@ describe('validation.analyze_error 按真实引擎的位置行写法解析(2026-
     expect(errors[0]!.function).toBe('get_node');
     expect(errors[0]!.snippet).toBeUndefined();
   });
+
+  // 内置代码审查(2026-12-19,high):lambda 帧的函数名是 <anonymous lambda>,带空格,不是一个词。
+  it('lambda 帧:at: <anonymous lambda> (res://player.gd:5) → 照样解析', async () => {
+    const errors = await analyze(
+      ['SCRIPT ERROR: Out of bounds get index \'5\' (on base: \'Array\')', '         at: <anonymous lambda> (res://player.gd:5)', ''].join('\n'),
+    );
+    expect(errors[0]!.file).toBe('res://player.gd');
+    expect(errors[0]!.line).toBe(5);
+    expect(errors[0]!.function).toBe('<anonymous lambda>');
+    expect(errors[0]!.snippet).toContain('print(totl)');
+  });
 });

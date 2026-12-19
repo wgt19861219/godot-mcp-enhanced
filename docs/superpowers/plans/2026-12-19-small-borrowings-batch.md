@@ -15,6 +15,17 @@
 
 ## 进度（执行中更新，压缩后从这里接续）
 
+- **用户 2026-12-19 把收尾汇报里的 7 项交本会话酌情处理，处置如下（接续时以这一条为准）**：
+  1. 合并与推送：最终树上的 Godot 4.8 全量、4.7.2 全量、`check:gdscript` 通过，并处置完内置 `/code-review high` 的发现后，快进合并到 master 并推送；**不发版**（npm 与 tag 不动）。本批定版 **0.42.0**（次版本号：有 5 项新增功能；原拟 0.41.7 作废）。合并次序已与「中断会话的恢复」会话约定：本会话先合，合并推送后把 master 新尖端递给它（它的分支 `worktree-post-push-review-fixes` 基于 48cae3e0，会在本批之上重定版本）。
+  2. 规则模板两条（Task 10）：做。落点 `godot-mcp-workflow-verify.md`「常见偏离」，措辞照本计划 Task 10 的原稿；双副本同步；钉住措辞的测试是 `test/tools/rule-templates-workflow-verify.test.ts`；与定版同一笔提交。
+  3. 待实测 E 的 unslop 一侧：**不运行**下载来的第三方脚本。只读核对后发现 unslop 的 `explain` 接的是它自家 lint 规则的编号（如 `D001`），不是引擎报错文本，报告里「两边各跑一遍比建议」的设想本身不成立。可借的是按真实报错建一张「报错 → 原因与修法」对照，并入下面的修复批。
+  4. A、B 两条坐实的缺陷：修，放在本批合并之后的单独分支（基于合并后的 master），同批带上：`analyze_error` 的建议质量对照表（实测 E 记下的五条）、模板与脚手架的引擎编译测试（把实测 D 的脚本变成常驻测试）、「所选实例已消失」报文在生产上很少出现的刷新问题（审查 Minor-3）。
+  5. 合并前的更高档审查：跑内置 `/code-review`（high），发现逐条核实后处置，处置提交排在定版提交之前。
+  6. GitHub 简介里的「secure sandbox」：已改为「GDScript sandbox guard」并读回一致。`server.json` 的描述里仍是「secure GDScript sandbox」，不在交办的 7 项里，没动。
+  7. 大件（B2 / B7 / B10 / B9 / B3 / B5 / 文件级变更日志等）：本轮不实现，只给排序与切入方案，放进收尾汇报；每一项动手前单独出实施计划。
+- **接续步骤（按序）**：① 等内置 `/code-review` 的结果并处置；② 跑 `C:\Users\wgt\AppData\Local\Temp\sb-20261219\release.py <仓库根>`（先手改 `package.json` 版本为 0.42.0 之前或之后都行，脚本只改 CHANGELOG 与 README），再 `npm run version-sync`、`npm run build && npm run build-matrix && npm run gen:tool-docs`，过 `STRICT=1 check:rules-sync`、`version-sync --check`、`check-rules-version-bump`、`STRICT=1 check:changelog-sync` 与 `ci-checks.sh`，提交 `chore(release): 小件批次定版 0.42.0`；③ 引擎空出来后（排队次序：6.1att 会话 → att-crusade 会话 → 本会话 → 「中断会话的恢复」会话）跑 4.8 全量、4.7.2 全量、`check:gdscript`；④ 通过后快进合并并推送，把 master 新尖端递给「中断会话的恢复」；⑤ 开修复批分支做第 4 项。
+
+- **接续进度（2026-12-19，内置审查处置之后）**：接续步骤 ① 已完成——内置 `/code-review high` 的 5 条发现（2 条 Important、3 条 nit）全部核实并处置，逐条见审查文档「第二轮」；顺带补登记了一直在用但不在错误码表里的 `INSTANCE_NOT_FOUND`。相关测试 8 个文件 111 条通过，`npm run lint` 531 条警告（预算 533）。从 ② 继续。引擎空闲后多一项复核：真引擎的 lambda 帧位置行（`at: <anonymous lambda> (res://x.gd:行)`），审查文档 R-5 一行里已声明待复核。
 - **已完成并提交**：Task 0（基线）；Task 1 `37b8dcda`；Task 2 `a491c4d6`；Task 3 `950fa6d6`；Task 4 `4264bdf8`；Task 5 `5e8f0bf7`；Task 9 `9c8713c2`、`36015fe1`；回归修复 `8763a0ee`；Task 6 `08249518`；Task 2 的缺陷修复 `1f2664fb`；独立审查处置一笔（哈希见 `git log`，审查文档是 `docs/reviews/2026-12-19-small-borrowings-batch.md`）。计划文档本身 `fc64a200`、`89adb6fd`。Task 12（GitHub 仓库简介）已改并读回一致，不涉及仓库文件。
 - **独立审查结论**：审查子代理跑在 Flash 档，原判 With fixes；实现者逐条复核后处置——Important 1 条已修，Minor 修 4 条、记录不改 4 条、核实后判不成立 1 条。逐条见审查文档。
 - **执行偏差**：

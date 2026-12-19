@@ -87,3 +87,23 @@
 - **CI 等价检查**（处置前的树 `1f2664fb`）：照 `.github/workflows/ci.yml` 的 `check` 作业重列的 23 项静态检查全部通过（两项带 `STRICT=1`）。
 - **`/verify`**：typecheck、lint、build 三项通过；测试项因按改动挑出 381 个测试文件、超过内循环 300 个的上限而判 `TOO_BROAD`，状态行恒为 `NOT_READY`，测试由两版全量兜底。
 - **没做过的**：Godot 4.8 的全量在最终树上的结果、`check:gdscript`（要起引擎）——两者都在本机引擎空闲后补跑。
+
+---
+
+## 第二轮：内置 `/code-review`（high，2026-12-19）
+
+合并前在本批最终树（独立审查处置之后）上跑了内置 `/code-review`（high）。5 条发现逐条核实属实，全部处置。下表的编号与表述是实现者按审查输出整理的（Important-1、Important-2 沿用源码注释里的叫法），审查的原话没有保存在这份文档里。
+
+| 编号 | 级别 | 发现 | 核实 | 处置 |
+|---|---|---|---|---|
+| R-1 | Important | 没选上实例、候选不唯一时，报文只给文本建议让调用方调 `godot_select_instance`；默认档位下这个工具不在工具清单里，调用方发不出去 | 属实：`buildNoSelectionResult` 的「没有候选」分支没有看 `opts.selectVisible` | 工具不可见时给 `next_call`：先启用 `multi_instance` 组（`manage_tools`），报文照旧带 `instances` 清单；清单为空的分支单独保留 |
+| R-2 | Important | 选实例时等在途请求排空的上限写死 10 秒，而一次动态路由最长可以跑一个转发超时（默认 30 秒）；在途请求跑满 10 秒以上，选实例必然超时 | 属实。这处上限早就有，是本批 Task 4 把生产的动态路由接进 `route()` 之后才在生产路径上成立 | `RouterDependencies.drainTimeoutMs` 可配，`GodotServer` 传「转发超时 + 1 秒」；等待方从单个回调改成集合，并发的两次选实例各等各的（此前后一次覆盖前一次，前一次只能等到自己的超时） |
+| R-3 | nit | 排空到点没完成时，选实例报 `SELECT_FAILED`（不可重试），而实际情况是稍后重发即可；`SELECT_FAILED` 也没登记进错误码表 | 属实 | 新增 `RouterDrainTimeoutError`（`code` 为 `BUSY`），`godot_select_instance` 对它报 `BUSY`；`SELECT_FAILED` 与一直在用但没登记的 `INSTANCE_NOT_FOUND` 补登记进 `src/core/error-codes.ts` 与 `docs/error-codes.md` |
+| R-4 | nit | 实例切换进行中的动态路由调用返回不带错误码的纯文本，与「错误响应带 `retryable`」的契约不一致 | 属实：`GodotServer` 的动态 sender 里那一分支是裸的文本结果 | 改为 `buildSwitchInProgressResult()`：`BUSY`、`retryable: true`、提示稍后重发同一条调用 |
+| R-5 | nit | 错误位置行的函数名只认不含空白的写法，lambda 帧解析不出文件与行号 | 属实 | `parseLocation` 的函数名允许空格；加 lambda 帧用例。用例里的位置行是按引擎写法手写的，真引擎的 lambda 帧输出在本机引擎空闲后复核，结果记在 Obsidian 开发日志 |
+
+顺带做的两处（不是审查发现）：`godot_select_instance` 出错分支的注释改准（实例不存在在选实例之前就被拒，报 `INSTANCE_NOT_FOUND`；`SELECT_FAILED` 现在只在等排空期间目标实例被移除这类情况下出现）；转发超时的源码契约测试先剥掉注释再数 `fetch(`，注释里出现这个字样不会被当成调用。
+
+**行为变化**：排空超时的错误码由 `SELECT_FAILED` 变为 `BUSY`、`retryable` 由 false 变为 true；实例切换进行中的动态路由调用由纯文本变为带 `retryable` 的 `BUSY` 报文。
+
+**验证**：相关测试 8 个文件 111 条通过（路由、路由报错、选实例工具、`analyze_error`、转发超时契约、`GodotServer`、二期验收、规则模板）；`npm run lint` 0 错误、531 条警告（预算 533，本笔没有新增警告）。最终树上的两版全量与 `check:gdscript` 记在 Obsidian 开发日志与收尾汇报里。
