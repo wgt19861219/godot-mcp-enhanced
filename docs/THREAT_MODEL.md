@@ -76,8 +76,8 @@ MCP client ──stdio──▶ enhanced server ──127.0.0.1:WS──▶ edit
 
 ### 2.4 危险操作确认令牌(out-of-band elicitation)★ 强门控
 
-- **机制**:`src/guard.ts:71-107`(createPendingToken,`randomBytes(18).base64url` ≈ 144 bits)、`:118-143`(consume/peek,P0-2 MRTR 两轮)。`ToolDispatcher.ts:336-397` confirm_and_execute 分支:经 MCP `elicitation/create` 协议(server→client→**user UI**)问用户,out-of-band。
-- **防 AI 自读自确认**:**核心机制**。`guard.ts:111-117` 注释:单客户端 caller/session 绑定不堵 AI 自确认(AI 同 session 产生+消费 token),**由 confirm_and_execute 的 out-of-band elicitation gate 堵** —— AI 经 tools/call 通道无法伪造 elicitation 响应。
+- **机制**:`src/core/guard.ts:80`(`createPendingToken`,`randomBytes(18).base64url` ≈ 144 bits)、`:127`(`consumeToken`)、`:144`(`peekToken`,P0-2 MRTR 两轮)。`ToolDispatcher.ts:336-397` confirm_and_execute 分支:经 MCP `elicitation/create` 协议(server→client→**user UI**)问用户,out-of-band。
+- **防 AI 自读自确认**:**核心机制**。`src/core/guard.ts:118-126` 注释:单客户端 caller/session 绑定不堵 AI 自确认(AI 同 session 产生+消费 token),**由 confirm_and_execute 的 out-of-band elicitation gate 堵** —— AI 经 tools/call 通道无法伪造 elicitation 响应。
 - **判定**:**强门控(防 AI 自确认)**。token 强度防猜测/暴力;elicitation out-of-band 是真隔离 AI 单 session 自确认。
 - **已知限制**:① `GODOT_MCP_ALLOW_UNSAFE_CONFIRM=true` 降级为纯 token(同 session AI 自确认即过,仅可信本地/CI);② client 不支持 elicitation 时走最严 path(中止,UX 受损)。
 
@@ -191,7 +191,7 @@ MCP client ──stdio──▶ enhanced server ──127.0.0.1:WS──▶ edit
 - **AGENTS.md「安全体系」段**:诚实边界声明(防误操作层,真隔离用容器/VM)
 - **各层 file:line**:见 §2 各层(全部实测)
 - **satellite `docs/architecture.md`「Security posture」**:格式参考(简洁「accident guard, not a security boundary」声明)
-- **代码诚实注释**:`gdscript-executor.ts:10-15`、`src/core/sandbox-scanner.ts:23`、`bpy-sandbox.ts:3/52-53`、`path-utils.ts:154-156`、`guard.ts:111-117`、`websocket_server.gd:52-54`
+- **代码诚实注释**:`gdscript-executor.ts:10-15`、`src/core/sandbox-scanner.ts:23`、`bpy-sandbox.ts:3/52-53`、`path-utils.ts:154-156`、`src/core/guard.ts:118-126`、`websocket_server.gd:52-54`
 
 ---
 
@@ -202,4 +202,4 @@ MCP client ──stdio──▶ enhanced server ──127.0.0.1:WS──▶ edit
 | 2026-08-13 | 初版(G8 速赢批),10 层防护实测声明 + 诚实限制。纠正附录 C「game bridge 无鉴权」误判(实测有完整鉴权)。 |
 | 2026-09-19 | 批6(批5审查挂账 N-d/N-e 处置):新增 T9(web-gui 越权侦察留痕)与诚实边界第 8 条;bridge 端口解析新增显式覆盖入口 `GODOT_MCP_BRIDGE_PORT_OVERRIDE`(`bridge-client.ts:134`,测试注入先例对齐 REGISTRY_DIR,发现类信息不涉安全边界)。 |
 | 2026-12-08 | 同步 §2.6 / §2.7:补记 editor 与 bridge 通道的 challenge-response 握手、明文降级前 OS 端口监听进程属主核验(`src/core/port-listener-owner.ts`,Windows `TCP`+`TCPv6` 合并与 PID=0 拒、Linux `ss` 按行严检、fail-closed `PEER_UNVERIFIED`)以及同用户残余面与 `REQUIRE_CR_AUTH` 硬锁开关;新增 §2.11 记录 `release.yml` 接入无密钥 SLSA build provenance(`actions/attest@v4.2.2`)的验签方式与信任边界。 |
-| 2026-12-19 | 订正 §2.2 与 §2.5 的行号(沙箱规则表与扫描函数现已在 `src/core/sandbox-scanner.ts`;标记生成、注入与解析函数的现行位置;标记长度 `__MCP_<16hex>__` → `__MCP_<32hex>__`);§2.5 与诚实边界第 9 条补记两个 spawn 脚本用固定标记的实测结论(Godot 4.6.3 / 4.7.2 / 4.8 一致);新增 §5「已修复的问题」(7 笔,均与变更记录和 `git log` 对上),原 §5 / §6 顺延为 §6 / §7。本次只复核了 §2.2 与 §2.5 两节的行号,其余各节未重核。 |
+| 2026-12-19 | 订正 §2.2、§2.4 与 §2.5 的行号(沙箱规则表与扫描函数现已在 `src/core/sandbox-scanner.ts`;确认令牌模块在 `src/core/guard.ts`;标记生成、注入与解析函数的现行位置;标记长度 `__MCP_<16hex>__` → `__MCP_<32hex>__`);§2.5 与诚实边界第 9 条补记两个 spawn 脚本用固定标记的实测结论(Godot 4.6.3 / 4.7.2 / 4.8 一致);新增 §5「已修复的问题」(7 笔,均与变更记录和 `git log` 对上),原 §5 / §6 顺延为 §6 / §7。本次只复核了 §2.2、§2.4 与 §2.5 三节的行号,其余各节未重核。 |
