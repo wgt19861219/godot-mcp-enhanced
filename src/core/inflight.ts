@@ -44,18 +44,53 @@ function readOwn(): InflightEntry[] {
   }
 }
 
+// FLAKY-010(2026-12-19):Windows 上刚写出的文件可能被别的程序短暂占住,写临时文件或改名
+// 被拒(EPERM/EBUSY/EACCES,与 FLAKY-009 同类)。此前整个吞掉,那一次登记就静默丢失(全量里
+// INF-L13 因此数出 9 条)。瞬态错误有限重试,线性退避,同步等待合计 300ms。
+const WRITE_RETRIES = 2;
+const WRITE_RETRY_DELAY_MS = 100;
+const TRANSIENT_WRITE_ERRORS = new Set(['EPERM', 'EBUSY', 'EACCES']);
+
 function writeOwn(entries: InflightEntry[]): void {
-  try {
-    mkdirSync(inflightDir(), { recursive: true });
-    // L-13(2026-10-22 审查):写临时文件 + 原子 rename——裸 writeFileSync 非原子,
-    // 进程在写一半被 kill 留半截 JSON → readOwn parse 失败恒返 [] → 本进程后续
-    // in-flight 诊断失忆。temp 名含本 pid(同进程同步串行无碰撞,跨进程文件本就独立)。
-    const tmp = `${ownFile()}.${process.pid}.tmp`;
-    writeFileSync(tmp, JSON.stringify({ pid: process.pid, entries }), 'utf8');
-    renameSync(tmp, ownFile());
-  } catch {
-    // best-effort:登记失败不影响工具调用(诊断设施不反噬主路径)
+  for (let attempt = 0; attempt <= WRITE_RETRIES; attempt++) {
+    try {
+      mkdirSync(inflightDir(), { recursive: true });
+      // L-13(2026-10-22 审查):写临时文件 + 原子 rename——裸 writeFileSync 非原子,
+      // 进程在写一半被 kill 留半截 JSON → readOwn parse 失败恒返 [] → 本进程后续
+      // in-flight 诊断失忆。temp 名含本 pid(同进程同步串行无碰撞,跨进程文件本就独立)。
+      const tmp = `${ownFile()}.${process.pid}.tmp`;
+      writeFileSync(tmp, JSON.stringify({ pid: process.pid, entries }), 'utf8');
+      renameSync(tmp, ownFile());
+      return;
+    } catch (e) {
+      // best-effort:登记失败不影响工具调用(诊断设施不反噬主路径)。重试耗尽、或不是
+      // 瞬态错误才放弃;放弃时报一行 stderr,不再静默(stdout 是 MCP transport,不能混)
+      if (attempt >= WRITE_RETRIES || !isTransientWriteError(e)) {
+        reportWriteFailure(e);
+        return;
+      }
+    }
+    sleepSync(WRITE_RETRY_DELAY_MS * (attempt + 1));
   }
+}
+
+/** 重试退避用的同步等待:Node 主线程允许 Atomics.wait;等不了就不等,直接重试。 */
+function sleepSync(ms: number): void {
+  try {
+    Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
+  } catch { /* 等不了就不等 */ }
+}
+
+function isTransientWriteError(e: unknown): boolean {
+  return TRANSIENT_WRITE_ERRORS.has((e as NodeJS.ErrnoException)?.code ?? '');
+}
+
+/** 写盘最终失败时报一行 stderr(stdout 是 MCP transport,绝不能混);报不出去也不反噬主路径。 */
+function reportWriteFailure(e: unknown): void {
+  try {
+    const detail = e instanceof Error ? e.message : String(e);
+    process.stderr.write(`[godot-mcp] ⚠️ in-flight 记录写盘失败,本次登记未落盘: ${detail}。文件: ${ownFile()}\n`);
+  } catch { /* best-effort */ }
 }
 
 /** 工具调用开始:登记进行中条目(文件不存在则创建)。 */

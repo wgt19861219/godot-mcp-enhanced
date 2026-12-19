@@ -34,7 +34,10 @@ function out(result: { outputs: { key: string; value: string }[] }, key: string)
   return entry.value;
 }
 
-describe.skipIf(!hasGodot)('CommandHelpers 纯函数行为测试（报告③阶段1）', () => {
+// FLAKY-011:本 describe 是本文件里最早起 headless Godot 的一批用例,第一个用例在全新克隆里
+// 要吃冷启动的全价;用例自己的执行器预算是 30 秒,vitest 默认 10 秒会先把用例杀掉。显式给
+// 超时预算,与同文件后面 validate_save_path 的 60_000 一致。
+describe.skipIf(!hasGodot)('CommandHelpers 纯函数行为测试（报告③阶段1）', { timeout: 60_000 }, () => {
   it('values_equal: 同类型直接 ==', async () => {
     const result = await executeGdscript({
       godotPath: GODOT_PATH,

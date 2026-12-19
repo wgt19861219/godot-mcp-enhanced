@@ -134,6 +134,8 @@ describe('P4-3: inflight 孤儿记录(真实文件系统,env 隔离目录)', () 
   });
 
   it('INF-a: mark 登记 → clear 移除 → 全空删文件', () => {
+    // FLAKY-010:自清前置——上一例若在断言处中止,文件里留着它的登记,这里读到的首条就不是自己的
+    clearAllInflight();
     markInflight('verify_delivery');
     const file = resolve(tmpDir, `inflight-${process.pid}.json`);
     expect(existsSync(file)).toBe(true);
