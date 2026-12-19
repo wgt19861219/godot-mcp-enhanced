@@ -12,18 +12,19 @@
 
 ## 进度（执行中更新，压缩后从这里接续）
 
-- 分支 `fix/spawn-hardening-2026-12-19`（基于 master `b89d9a6c`），工作区 `.claude/worktrees/spawn-hardening-2026-12-19`。**合并与推送等用户发话**（交办范围只到「修」）。
-- 引擎与另外三个会话共用：起 Godot 前先向它们递「已开始」，跑完递「已结束」（会话重启后对端名字会变，先 `ListAgents`）；跑全量前确认机器上有 `adb.exe` 服务进程，没有就在同一条命令里先 `adb start-server`。
-- **已提交 6 笔**：`0b1f4675` docs(plans)；`98ed3190` Task 3（实例列表工具刷新路由器）；`05a2c9b2` Task 4（`analyze_error` 对照表）；`e4894f2e` Task 1（随机标记）；`c780f337` Task 2（警告当错误）；`9b2f0957` Task 5（模板编译常驻测试）。
-- **已有证据**（2026-12-19，均在提交前的同一份内容上取得）：
-  - Task 1：真引擎测试 `test/integration/spawn-marker-integration.test.ts` 3 条通过（Godot 4.7.2，带会打印伪造结果的 autoload）。
-  - Task 2：四版（4.5.1 / 4.6.3 / 4.7.2 / 4.8）下三个脚本在「全部警告=2」与默认设置里 `--check-only` 退出码都是 0，两个 spawn 脚本在严格设置里实跑返回真实结果（仓库外复验脚本 `C:\Users\wgt\AppData\Local\Temp\sb-20261219\verify-a.mjs`）；集成测试在 4.5.1 与 4.8 通过；`call_method` 等待完成与 `click` 真实事件两组端到端（`test/e2e-bridge-feedback-pits.test.ts`、`test/p3-e2e.test.ts`、`test/e2e-bridge-input-sequence.test.ts`，需 `GODOT_MCP_E2E_L2=1`）在 4.5.1 与 4.8 逐个单独跑通过；`check:gdscript` 4.5.1 与 4.8 均 errors=0。
-  - Task 4：实测 E 的 15 个样本在真引擎原始输出上逐条核对，带源码片段的错误 17 条，每条都是专属建议。
-  - Task 5：真引擎下 21 条通过（Godot 4.7.2）。
-  - 不碰引擎：受影响测试文件 105 个通过 / 2074 条通过；lint 0 错误、531 条警告；`/verify` 的类型检查、lint、构建三项通过（测试项 `TOO_BROAD`）。
-- **待办**：① 两版全量（4.7.2 与 4.8，等引擎时段——排在「被中断的会话」「6.1att联网功能对齐」「att-crusade 会话继续」之后）；② `ci-checks.sh` 的 23 项静态检查；③ 独立审查并处置，产出 `docs/reviews/2026-12-19-spawn-hardening-batch.md`；④ 落 Obsidian 日志与记忆，向用户交汇报。
-- **下个引擎时段开头先做**：其余随包脚本（`godot_operations.gd`、`screenshot_capture.gd`、`safe_values.gd`）与 `addons/` 下的脚本在「全部警告=2」下是否也编译失败——待实测 A 只点名了三个脚本，其余没测过；失败的话按 Task 2 同法处理或记为发现。
-- **发现但不在本批范围**（只在收尾汇报里提）：`query_scene_tree.gd` 在 `_init()` 里调 `node.get_path()`，节点此时还没进场景树，引擎报 `Cannot get path of node as it is not in a scene tree.` 且路径为空串（原有行为，退出码 0，结果照常返回）；`src/tools/android.ts` 的 adb 卡死（有复现路径）；`test/e2e-bridge-feedback-pits`、`test/p3-e2e`、`test/e2e-bridge-input-sequence` 共用夹具 `input-seq-e2e`，并排跑会互相抢游戏实例（要逐个单独跑）。
+- 分支 `fix/spawn-hardening-2026-12-19`（基于 master `b89d9a6c`），工作区 `.claude/worktrees/spawn-hardening-2026-12-19`。**实现、审查处置与验证全部完成；合并与推送等用户发话**（交办范围只到「修」）。
+- **已提交 11 笔**：`0b1f4675` 计划文档；`98ed3190` Task 3（实例列表工具刷新路由器）；`05a2c9b2` Task 4（`analyze_error` 对照表）；`e4894f2e` Task 1（随机标记）；`c780f337` Task 2（三个脚本在「警告当错误」的项目里可加载）；`9b2f0957` Task 5（模板编译常驻测试）；`975f392f` 威胁模型年表与计划进度；`2863978e` 列表工具同步路由器前「没读到就再读一次」；`6ed3f960` Task 2 扩到另外三个随包脚本；`32120d4e` `analyze_error` 的原始输出夹具回归；`bd1c476e` 威胁模型补 GDExtension 一句。其后只有纯文档提交（审查文档与本小节）。
+- **独立审查**：Flash 档子代理，原判「能合并」（无 Critical / Important，Minor 7 条），逐条复核后处置——修 6 条、换一种修法 1 条；报告在 `docs/reviews/2026-12-19-spawn-hardening-batch.md`。
+- **最终验证**（代码与规则文档的最终树 `bd1c476e`）：Godot 4.7.2 与 4.8 全量各 8563 通过 / 103 跳过 / 0 失败；`check:gdscript` 4.5.1 与 4.8 均 errors=0；六个随包脚本在四版（4.5.1 / 4.6.3 / 4.7.2 / 4.8）严格与默认设置下 `--check-only` 都是 0；三个集成文件在 4.5.1 / 4.6.3 / 4.8 各 39 条通过；23 项 CI 等价静态检查全过；lint 0 错误 531 条警告。
+- **范围扩大的一处**：待实测 A 只点名了三个脚本，补测发现 `godot_operations.gd`（多数 headless 工具的主脚本）、`screenshot_capture.gd`、`safe_values.gd` 在严格设置下也编译失败，已并入 Task 2（`6ed3f960`）。
+- **发现但不在本批范围**（只在收尾汇报里提）：
+  - 编辑器插件目录 `addons/godot_mcp_server/` 的 35 个脚本在严格项目里能不能加载，目前未知——用 `--check-only` 测不出结论（18 个在默认设置下也失败），要在编辑器里另做实验。
+  - 写进用户项目的代码（模板、脚手架）在严格项目里同样会被警告拦住，是否处理另议。
+  - `query_scene_tree.gd` 在 `_init()` 里调 `node.get_path()`，节点此时还没进场景树，引擎报 `Cannot get path of node as it is not in a scene tree.` 且路径为空串（原有行为，退出码 0，结果照常返回）。
+  - `godot_operations.gd` 第 1196 行 `var missing_uids = 0` 声明后没用到（死变量）。
+  - `src/tools/android.ts` 的 adb 卡死（有复现路径）。
+  - `test/e2e-bridge-feedback-pits`、`test/p3-e2e`、`test/e2e-bridge-input-sequence` 共用夹具 `input-seq-e2e`，并排跑会互相抢游戏实例（要逐个单独跑，并设 `GODOT_MCP_E2E_L2=1`）。
+- 仓库外的脚本与日志都在 `C:\Users\wgt\AppData\Local\Temp\sb-20261219\`（复验 `verify-a.mjs <工作区根>`、映射 `map-extra.mjs`、探针 `others-a.mjs`、夹具采集 `capture-e.mjs`、静态门禁 `ci-checks-spawn.sh`），不入库。
 
 ## Global Constraints
 
