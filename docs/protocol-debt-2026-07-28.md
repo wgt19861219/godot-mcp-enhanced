@@ -36,13 +36,22 @@
 
 全仓 `src/` 无 `sampling/createMessage` 调用（2026-08-15 grep 实测）。视觉链路不走 sampling：`src/core/vision-router.ts` 是 server 直连 groq HTTP API（`GODOT_MCP_VISION_KEY`，双重 opt-in）；`screenshot` analyze 是把 image content 放进工具结果交客户端自身视觉能力。**无需任何动作。**
 
-## 4. Tasks 扩展 —— 🟡 SDK 仅 wire 词汇无运行时，自研 defer v0.31+
+## 4. Tasks 扩展 —— 🟡 自研通道在用；SDK 2.6.0 已带运行时，接入待评估（见本节末 2026-12-19 复核）
 
 **SDK 实测**（core dist 类型定义）：`TaskSchema`/`TaskStatusNotificationSchema`/`ServerTasksCapabilitySchema` 等全套 wire schema 已导出，但 `tasks/get|result|list|cancel` 被显式排除出类型化 handler 表（`createMcpHandler` d.mts 注释原话 "Task methods are 2025-11-25 wire vocabulary with no SDK runtime"）——`setRequestHandler('tasks/…')` 无类型支持，Server 类也没有 task store / status 通知 helper。
 
 **enhanced 诉求**：长跑操作（`export_build` 分钟级、`qa run` 套件、e2e）目前全部同步阻塞 + 大超时（`run_tests` 硬编码 120s 强杀；qa 套件预算上限 600s）。Tasks 的 durable handle + poll 天然契合。
 
 **决策**：v0.30 不做（对抗 SDK 强转 handler + 自建任务注册表/状态机/清理的成本，超出本版范围；qa 长任务用同步 + `suite_budget_ms` 顶住）。v0.31+ 若 SDK 落地 runtime 再评估接入 `export_build`/`qa run`；自研注册表可参照 `process-state.ts` 的 `_spawnedGodotPids` + watch/monitor 的 start-poll 模式。
+
+**2026-12-19 复核（SDK 2.3.1 → 2.6.0，读本仓库 `node_modules` 里的类型定义）**：上面「SDK 无 task 运行时」的前提已不成立。`@modelcontextprotocol/server` 新增 `/ext/tasks`、`/ext/events`、`/ext/skills` 三个导出子路径。
+
+- **Tasks 扩展**（`io.modelcontextprotocol/tasks`，`TasksExtension`）有运行时了：`create(ctx, options)` 由工具 handler 调用，返回带任务的 `TaskToolResult`；任务存取抽象成 `TaskStore`（`create` / `get` / `update` / `cancel`，创建须先落定再返回），自带 `InMemoryTaskStore`（写侧 `TaskHandle`：`status` / `requireInput` / `complete` / `fail`，带一个在取消、TTL 过期或存储关闭时中止的 `signal`）；默认 TTL 24 小时、轮询间隔提示 5 秒；可按 `principal` 绑定归属，别的主体一律得到「任务不存在」。
+- **线上词汇与本仓库通道的差异**：扩展只定义 `tasks/get`、`tasks/update`、`tasks/cancel` 三个方法（结果经 `tasks/get` 取），状态是 `working` / `input_required` / `completed` / `failed` / `cancelled`，靠轮询。本仓库的通道（`src/GodotServer.ts:306-360`，2025-11-25 词汇）多出 `tasks/list` 与 `tasks/result`，没有 `tasks/update`，终态靠 `notifications/tasks/status` 推送（`src/GodotServer.ts:256-267`，`as never` 发出）。状态用词（`src/tools/qa/task-view.ts:14`）与扩展一致，只少 `input_required`。工具结果里任务的承载位置（`src/tools/qa/index.ts:226` 放在 `_meta.relatedTask`）也要对齐扩展的 `TaskToolResult`。
+- **Events 扩展**（`io.modelcontextprotocol/events`，SEP-3415）：只在协议修订版 `2026-07-28` 及以后提供；`events/*` 下有 list / subscribe / unsubscribe / poll / stream 五个方法，事件类型用 `registerEvent` 登记（`check` 轮询式，或 `emitOnly` 推送式），另有 webhook 投递与重投队列。两个扩展的类型上都标着「实验性，小版本内可能变」。
+- **这次没实测的**：本仓库用的是低层 `Server` 类（`src/GodotServer.ts:179`），SDK 的示例是 `new McpServer(info, { extensions: [tasks, skills] })`，低层类能不能直接挂扩展没试；也没有实测任何客户端是否声明这两个扩展。另外 2.6.0 的类型定义把低层 `Server` 类标为弃用（建议改用 `McpServer`，只在高级场景用 `Server`）：本仓库的 `tasks/*` 字符串 handler 与自定义通知依赖低层 API，迁到 `McpServer` 的代价没评估。
+
+**现行结论（2026-12-19）**：依赖先升到 2.6.0——构建、lint、协议版本快照检查、涉及 server 和 tasks 通道的 60 条定向测试（含 `test/qa-tasks-wire.test.ts`）与 Godot 4.7.2 全量都过，线上行为不变。接入不做：接口还是实验性的；换了通道，现有调用方（`qa run` 的任务结果、`tasks/result`）得跟着改；也没有客户端侧需求的证据。复核触发条件改为「出现按 SDK 任务扩展写的客户端，或扩展去掉实验性标注」，届时做一次适配评估：给现有 `src/tools/qa/registry.ts` 写一个 `TaskStore` 适配层，三个 handler 交给扩展，`tasks/result` 与 `tasks/list` 是否留作兼容别名一并定。Events 暂不评估：候选事件源（bridge 状态、内存守卫的拒绝与压力切换、编辑器连接状态）现在都靠 `godot_get_context` 轮询。
 
 ## 5. MCP Apps（ui://）—— 🔴 SDK 2.0.0 零支持，降级方案 defer v0.32+
 
@@ -67,5 +76,5 @@
 | 项 | 触发条件 |
 |----|---------|
 | Logging stderr 迁移 | 2027-04 前启动（预留 3 个月缓冲至 12 个月窗口关闭） |
-| Tasks 接入评估 | SDK 发布 task runtime（关注 @modelcontextprotocol/server minor 版本 changelog） |
+| Tasks 接入评估 | 2026-12-19 已随 SDK 2.6.0 复核一次（见 §4 末），暂不接入；再评估的触发条件：出现按 SDK 任务扩展写的客户端，或扩展去掉实验性标注 |
 | MCP Apps | SDK 落地 ui:// 或 v0.32 规划时按本文 §5 底座评估直接选型 |

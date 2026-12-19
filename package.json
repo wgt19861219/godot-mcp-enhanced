@@ -84,8 +84,8 @@
     "qa": "node build/index.js qa"
   },
   "dependencies": {
-    "@modelcontextprotocol/core": "^2.0.0",
-    "@modelcontextprotocol/server": "^2.0.0",
+    "@modelcontextprotocol/core": "^2.6.0",
+    "@modelcontextprotocol/server": "^2.6.0",
     "codemirror": "^5.65.21",
     "pngjs": "^7.0.0",
     "ws": "^8.21.0",
