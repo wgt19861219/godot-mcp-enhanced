@@ -146,7 +146,7 @@ jobs:
         # 与 e2e-full L1/L2 段(同用 real-project 的 Godot 进程)在全量并发调度下竞态:
         # 预热"成功"返回但 cache 未生成 → suite 稳定红(master 靠文件调度顺序侥幸不撞,
         # v0.30 新增测试文件改变调度后暴露)。真 Godot 集成覆盖不降:matrix job
-        # (4.6.3+4.7.2)的 7 文件隔离集稳定跑它且绿。
+        # (4.6.3 / 4.7.2 / 4.8)的 7 文件隔离集稳定跑它且绿。
         run: npx vitest run --maxWorkers=2 --exclude test/game-bridge.test.ts --exclude test/tools/data-import-integration.test.ts --coverage --reporter=default --reporter=json --outputFile=coverage/test-report.json
         env:
           GODOT_PATH: ${{ env.GODOT_PATH }}

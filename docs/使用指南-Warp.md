@@ -1,6 +1,6 @@
 # 在 Warp 终端中接入 godot-mcp-enhanced
 
-> **版本**：0.19.1 ｜ **适用 Warp**：支持 MCP 的版本（2025+）｜ **适用 Godot**：4.x（4.6+ 已测试）
+> **版本**：0.19.1 ｜ **适用 Warp**：支持 MCP 的版本（2025+）｜ **适用 Godot**：4.x（兼容矩阵 4.5–4.8）
 >
 > **验证状态**：✅ 协议层实测通过（initialize 握手 + tools/list 全工具发现）｜ ⚠️ 未经 Warp GUI 端到端实测（撰写时本机未安装 Warp）。配置方法基于 [Warp 官方 MCP 文档](https://docs.warp.dev/agent-platform/capabilities/mcp/) + Warp 源码级研究 + 协议层实测。
 

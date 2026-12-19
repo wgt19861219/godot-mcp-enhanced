@@ -263,7 +263,7 @@ This auto-generates:
 ## Requirements
 
 - Godot Engine 4.x (4.5–4.8 compat matrix)
-- Node.js >= 18
+- Node.js >= 20 (matches package.json engines)
 - GUT addon (for `run_tests`)
 
 ## Memory Guard Environment Variables (v0.38.2+)
