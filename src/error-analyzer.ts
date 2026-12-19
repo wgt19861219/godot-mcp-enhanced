@@ -65,6 +65,57 @@ const ERROR_PATTERNS: ErrorPattern[] = [
     },
   },
   {
+    // 2026-12-19 待实测 E:null instance / previously freed 此前落到默认分支,只有一句通用建议。
+    test: (msg) => /'null instance'|on a null instance|'previously freed'/.test(msg),
+    type: 'null_reference',
+    suggestion: (msg) => {
+      const member = msg.match(/(?:property or key|function) '(\w+)'/)?.[1];
+      const what = member ? `'${member}'` : 'It';
+      if (/'previously freed'/.test(msg)) {
+        return `The object was freed (free() / queue_free()) before ${what} was used. Remove the free, or check is_instance_valid(obj) before using it.`;
+      }
+      return `${what} was used on an object that is null: it was never assigned, or the lookup that should have produced it returned null (get_node() with a wrong path, load() of a missing resource, an @onready that is not ready yet). Check it for null before use.`;
+    },
+  },
+  {
+    test: (msg) => /Division by zero/.test(msg),
+    type: 'runtime_error',
+    suggestion: () => 'Integer division by zero. Check the divisor before dividing (for example: if b != 0:), or give it a non-zero default.',
+  },
+  {
+    test: (msg) => /Invalid assignment of property or key '(\w+)'/.test(msg),
+    type: 'type_error',
+    suggestion: (msg) => {
+      const member = msg.match(/property or key '(\w+)'/)?.[1];
+      const base = msg.match(/base object of type '([^']+)'/)?.[1];
+      return `Property '${member ?? 'unknown'}' can't be set${base ? ` on ${base}` : ''}: the name may be misspelled, read-only, or not a property of the class. Check the property name against the class reference.`;
+    },
+  },
+  {
+    test: (msg) => /Nonexistent function '(\w+)' in base '([^']+)'\./.test(msg),
+    type: 'script_error',
+    suggestion: (msg) => {
+      const match = msg.match(/Nonexistent function '(\w+)' in base '([^']+)'\./);
+      return `Function '${match?.[1]}' does not exist on ${match?.[2]}. Check the method name against the class reference, and check the type of the object.`;
+    },
+  },
+  {
+    test: (msg) => /Node not found: "([^"]+)" \(relative to "([^"]+)"\)/.test(msg),
+    type: 'script_error',
+    suggestion: (msg) => {
+      const match = msg.match(/Node not found: "([^"]+)" \(relative to "([^"]+)"\)/);
+      return `Node "${match?.[1]}" was not found relative to "${match?.[2]}". Check the node path and names, and that the node is in the tree (add_child) before get_node().`;
+    },
+  },
+  {
+    test: (msg) => /Parse JSON failed/.test(msg),
+    type: 'runtime_error',
+    suggestion: (msg) => {
+      const detail = msg.match(/Error at line \d+: (.+)$/)?.[1];
+      return `JSON.parse_string() got invalid JSON${detail ? `: ${detail}` : ''}. Check quotes, commas and brackets in the string, and handle a null result before using it.`;
+    },
+  },
+  {
     test: (msg) => /Invalid type in function/.test(msg),
     type: 'type_error',
     suggestion: (msg) => {
@@ -98,8 +149,8 @@ const ERROR_PATTERNS: ErrorPattern[] = [
     type: 'headless_limitation',
     suggestion: (msg) => {
       const identMatch = msg.match(/Identifier\s+"(\w+)"/);
-      const name = identMatch ? identMatch[1] : 'global identifier';
-      return `"${name}" is an autoload singleton or global class_name not available in headless mode. This error only occurs during headless validation (run_and_verify) and works correctly at runtime. Safe to ignore.`;
+      const name = identMatch ? identMatch[1] ?? 'global identifier' : 'global identifier';
+      return headlessLimitationSuggestion(name);
     },
   },
   {
@@ -130,18 +181,23 @@ const ERROR_PATTERNS: ErrorPattern[] = [
     },
   },
   {
-    test: (msg) => /Index out of bounds/.test(msg),
+    // 2026-12-19:引擎现行措辞是 Out of bounds get index '5' (on base: 'Array')——此前只认旧写法,真实输出从不命中。
+    test: (msg) => /Index out of bounds|Out of bounds (?:get|set) index/.test(msg),
     type: 'runtime_error',
-    suggestion: (_msg) => {
-      return `Array/Dictionary index out of bounds. Verify the index is within valid range: 0 <= index < size(). Add bounds checking before access.`;
+    suggestion: (msg) => {
+      const index = msg.match(/index '(-?\d+)'/)?.[1];
+      const where = index ? `: index ${index} is outside the valid range` : '';
+      return `Array/Dictionary index out of bounds${where}. Verify the index is within valid range: 0 <= index < size(). Add bounds checking before access.`;
     },
   },
   {
-    test: (msg) => /File not found/.test(msg) || /can't open/.test(msg) || /Resource not found/.test(msg),
+    test: (msg) => /File not found/.test(msg) || /can't open/.test(msg) || /Resource not found/.test(msg)
+      || /Cannot open file/.test(msg) || /Failed loading resource/.test(msg),
     type: 'runtime_error',
     suggestion: (msg) => {
-      const match = msg.match(/(?:File not found|can't open|Resource not found):\s*(.+)/i);
-      const path = match ? match[1]!.trim() : 'the resource';
+      // 2026-12-19:补引擎现行措辞 Cannot open file 'res://x'. / Failed loading resource: res://x.
+      const match = msg.match(/(?:File not found|can't open|Resource not found):\s*(.+)|Cannot open file '([^']+)'\.|Failed loading resource:\s*(\S+)/i);
+      const path = match ? (match[1] ?? match[2] ?? match[3] ?? '').trim().replace(/[.。]\s*$/, '') || 'the resource' : 'the resource';
       return `File/resource not found: ${path}. Check the path is correct and the file exists in the project.`;
     },
   },
@@ -203,6 +259,93 @@ function classifyError(
     }
   }
   return { type: defaultType, suggestion: defaultSuggestion };
+}
+
+// ===== 编译错误的对照表(SCRIPT ERROR: Parse Error) =====
+
+// 2026-12-19 待实测 E:此前编译错误一律是「Syntax error: <原文>. Check for missing colons…」——未定义标识符、
+// 参数太少、类型不符都归成同一句。下表按 Godot 4.x 的报错原文(4.7.2 实测)给专属建议,靠前的先命中,
+// 都不中才退回通用句。
+interface ParseRule {
+  test: RegExp;
+  apply: (m: RegExpMatchArray, options?: AnalyzeOptions) => { type: ParsedError['type']; suggestion: string };
+}
+
+/** autoload / 全局类名在 headless 下解析不到——编译错误与运行期错误两处共用同一句说明。 */
+function headlessLimitationSuggestion(name: string): string {
+  return `"${name}" is an autoload singleton or global class_name not available in headless mode. This error only occurs during headless validation (run_and_verify) and works correctly at runtime. Safe to ignore.`;
+}
+
+const PARSE_RULES: ParseRule[] = [
+  {
+    test: /Identifier "(\w+)" not (?:declared in the current scope|found)/,
+    apply: (m, options) => {
+      const name = m[1]!;
+      if (options?.autoloadNames?.includes(name) || options?.classNames?.includes(name)) {
+        return { type: 'headless_limitation', suggestion: headlessLimitationSuggestion(name) };
+      }
+      return {
+        type: 'parse_error',
+        suggestion: `"${name}" is not declared in the current scope. Check the spelling first; if it is a member, declare it in this class or a parent class before it is used; if it is a global class_name or autoload, a headless run may not resolve it.`,
+      };
+    },
+  },
+  {
+    // Function "x()" not found in base self. / Cannot find member "x" in base "Dictionary".
+    test: /(?:Function "(\w+)\(\)" not found in base|Cannot find member "(\w+)" in base) ([\w."]+)\./,
+    apply: (m) => {
+      const member = m[1] ? `"${m[1]}()"` : `"${m[2]}"`;
+      const base = m[3]!.replace(/"/g, '');
+      return { type: 'parse_error', suggestion: `${member} does not exist on ${base}. Check the name against the class reference, and check the type of the object: a misspelled or wrongly typed variable makes the member unreachable.` };
+    },
+  },
+  {
+    test: /Too (few|many) arguments for "(\w+)\(\)" call\. Expected at (?:least|most) (\d+) but received (\d+)\./,
+    apply: (m) => {
+      const few = m[1] === 'few';
+      const fix = few ? 'add the missing argument(s)' : 'remove the extra argument(s)';
+      return { type: 'parse_error', suggestion: `The call to "${m[2]}()" passes ${m[4]} argument(s) but expects ${few ? 'at least' : 'at most'} ${m[3]}. Check the signature and ${fix}.` };
+    },
+  },
+  {
+    // Cannot pass a value of type "String" as "int". / Function "f()" argument 1 should be "int" but is "String".
+    test: /Cannot pass a value of type "(.+?)" as "(.+?)"\.|Function "(\w+)\(\)" argument (\d+) should be "(.+?)" but is "(.+?)"\./,
+    apply: (m) => (m[1] !== undefined
+      ? { type: 'type_error', suggestion: `A value of type "${m[1]}" is passed where "${m[2]}" is expected. Convert the value or fix the expression so its type matches.` }
+      : { type: 'type_error', suggestion: `Argument ${m[4]} of "${m[3]}()" should be "${m[5]}" but a "${m[6]}" was passed. Convert the argument or fix the expression.` }),
+  },
+  {
+    // Cannot assign a value of type String to variable "count" with specified type int.
+    test: /Cannot assign a value of type (.+?) to variable "(\w+)" with specified type (.+?)\./,
+    apply: (m) => ({ type: 'type_error', suggestion: `Variable "${m[2]}" is declared as ${m[3]} but the assigned value is of type ${m[1]}. Change the declared type, convert the value (for example int(x), str(x), a cast), or fix the expression.` }),
+  },
+  {
+    // Cannot assign a value of type "String" as "int".
+    test: /Cannot assign a value of type "(.+?)" as "(.+?)"\./,
+    apply: (m) => ({ type: 'type_error', suggestion: `A value of type "${m[1]}" is assigned where "${m[2]}" is expected. Convert the value or change the declared type.` }),
+  },
+  {
+    test: /Cannot infer the type of "(\w+)" variable because the value doesn't have a set type\./,
+    apply: (m) => ({ type: 'parse_error', suggestion: `The type of "${m[1]}" can't be inferred from its initial value, which has no set type. Write the type explicitly, for example: var ${m[1]}: Dictionary = Dictionary.new().` }),
+  },
+  {
+    test: /Preload file "(.+?)" does not exist\./,
+    apply: (m) => ({ type: 'parse_error', suggestion: `Preload file "${m[1]}" does not exist. Check the path, the case of the file name, and that the file is inside the project; for a path decided at runtime use load() and handle a null result.` }),
+  },
+  {
+    test: /Unexpected (?:identifier|token) "(\w+)" in class body\./,
+    apply: (m) => ({ type: 'parse_error', suggestion: `"${m[1]}" can't be written directly in the class body. Move the statement into a function such as _ready(), or declare a member with var / const / func.` }),
+  },
+];
+
+function classifyParseError(message: string, options?: AnalyzeOptions): { type: ParsedError['type']; suggestion: string } {
+  for (const rule of PARSE_RULES) {
+    const m = message.match(rule.test);
+    if (m) return rule.apply(m, options);
+  }
+  // 原文自带句号时不再补一个(此前会出「..」)
+  const detail = message.replace(/[.。]\s*$/, '');
+  return { type: 'parse_error', suggestion: `Syntax error: ${detail}. Check for missing colons, incorrect indentation, or typos in the script.` };
 }
 
 // ===== Location parser =====
@@ -311,6 +454,8 @@ export function analyzeOutput(output: string[], options?: AnalyzeOptions): Analy
   const warnings: ParsedWarning[] = [];
   const prints: string[] = [];
   const suggestions: string[] = [];
+  /** 已经记了解析错误的脚本(用于略过其后那行「Failed to load script」,它是后果不是新错误)。 */
+  const parseErrorFiles = new Set<string>();
 
   let i = 0;
   while (i < output.length) {
@@ -326,13 +471,15 @@ export function analyzeOutput(output: string[], options?: AnalyzeOptions): Analy
     if (trimmed.match(/^SCRIPT ERROR:\s*Parse Error:/i)) {
       const message = trimmed.replace(/^SCRIPT ERROR:\s*Parse Error:\s*/i, '').trim();
       const loc = parseLocation(output, i);
+      const { type: parseType, suggestion: parseSuggestion } = classifyParseError(message, options);
+      if (loc.file) parseErrorFiles.add(loc.file);
       const error: ParsedError = {
-        type: 'parse_error',
+        type: parseType,
         message,
         file: loc.file,
         line: loc.line,
         function: loc.func,
-        suggestion: `Syntax error: ${message}. Check for missing colons, incorrect indentation, or typos.`,
+        suggestion: parseSuggestion,
       };
       enrichWithSnippet(error, options);
       errors.push(error);
@@ -372,6 +519,14 @@ export function analyzeOutput(output: string[], options?: AnalyzeOptions): Analy
     // ERROR: <message>
     if (trimmed.match(/^ERROR:/i)) {
       const message = trimmed.replace(/^ERROR:\s*/i, '').trim();
+      // 2026-12-19 待实测 E:编译错误之后引擎会再打一行「Failed to load script … with error "Parse error".」——
+      // 它是上一条解析错误的后果,不是第二条错误。同一脚本前面已经记了解析错误就不再计;
+      // 只截到这一行(前面没有对应的解析错误)时照旧当成一条错误。
+      const loadFail = message.match(/^Failed to load script "(.+?)" with error "Parse error"\./);
+      if (loadFail && parseErrorFiles.has(loadFail[1]!)) {
+        i++;
+        continue;
+      }
       const loc = parseLocation(output, i);
 
       const { type: errorType, suggestion } = classifyError(
