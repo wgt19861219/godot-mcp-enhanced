@@ -32,7 +32,7 @@
 | 参数 | 类型 | 必填 | 说明 |
 |------|------|------|------|
 | `action` | enum (13 项) | ✓ | 操作类型。validate_project/scripts/import_resources=验证导入, run_and_verify=运行+错误分析, analyze_error=错误分析, assert/stress=断言/压测, export_*=导出三连, validate_gdd=验证 GDD, chain_verify=链式验证, verify_delivery=交付门禁 |
-| `project_path` | string |  | 项目目录（默认 GODOT_PROJECT_PATH 或当前目录） |
+| `project_path` | string |  | 项目目录（默认 GODOT_PROJECT_PATH 或当前目录）；analyze_error 可选，传了会附上出错行的源码片段 |
 | `scope` | enum: scene | script | full |  | 验证范围(verify_delivery 必填): scene/script/full。其他 action 忽略 |
 | `scene_path` | string |  | 场景路径(scope=scene,相对项目,verify_delivery) |
 | `script_path` | string |  | 脚本路径(scope=script,相对项目,verify_delivery) |

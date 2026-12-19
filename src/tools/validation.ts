@@ -581,7 +581,7 @@ export function getToolDefinitions(): Tool[] {
               'validate_gdd', 'chain_verify', 'verify_delivery'],
             description: '操作类型。validate_project/scripts/import_resources=验证导入, run_and_verify=运行+错误分析, analyze_error=错误分析, assert/stress=断言/压测, export_*=导出三连, validate_gdd=验证 GDD, chain_verify=链式验证, verify_delivery=交付门禁',
           },
-          project_path: { type: 'string', description: '项目目录（默认 GODOT_PROJECT_PATH 或当前目录）' },
+          project_path: { type: 'string', description: '项目目录（默认 GODOT_PROJECT_PATH 或当前目录）；analyze_error 可选，传了会附上出错行的源码片段' },
           scope: {
             type: 'string',
             enum: ['scene', 'script', 'full'],
@@ -739,13 +739,16 @@ export async function handleTool(name: string, args: Record<string, unknown>, ct
     }
 
     case 'analyze_error': {
-      // analyze_error: no project context available, skip autoload filtering
+      // analyze_error: 默认没有项目上下文,不做 autoload 过滤。
+      // 2026-12-19(五仓库借鉴点定向深挖 第 16 条小改):project_path 可选——传了就把出错行的源码片段
+      // 附到 ParsedError.snippet(分析器本来就有这个能力,此前只是没把参数传进去);空白串按没传处理。
       const outputText = args.output as string;
       if (!outputText || !outputText.trim()) {
         return opsErrorResult('INVALID_PARAMS', '"output" parameter is required and must not be empty.');
       }
+      const projectPath = typeof args.project_path === 'string' && args.project_path.trim() ? args.project_path : undefined;
       const lines = outputText.split('\n');
-      const analysis = analyzeOutput(lines);
+      const analysis = analyzeOutput(lines, projectPath ? { projectPath } : undefined);
       return textResult(JSON.stringify(analysis, null, 2));
     }
 

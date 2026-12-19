@@ -7014,7 +7014,7 @@
           },
           "project_path": {
             "type": "string",
-            "description": "项目目录（默认 GODOT_PROJECT_PATH 或当前目录）"
+            "description": "项目目录（默认 GODOT_PROJECT_PATH 或当前目录）；analyze_error 可选，传了会附上出错行的源码片段"
           },
           "scope": {
             "type": "string",
@@ -7182,8 +7182,8 @@
       },
       "size": {
         "descBytes": 194,
-        "schemaBytes": 2625,
-        "totalBytes": 2819
+        "schemaBytes": 2690,
+        "totalBytes": 2884
       },
       "annotations": {
         "readOnlyHint": false,
