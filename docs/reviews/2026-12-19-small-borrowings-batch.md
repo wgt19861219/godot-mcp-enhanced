@@ -100,10 +100,15 @@
 | R-2 | Important | 选实例时等在途请求排空的上限写死 10 秒，而一次动态路由最长可以跑一个转发超时（默认 30 秒）；在途请求跑满 10 秒以上，选实例必然超时 | 属实。这处上限早就有，是本批 Task 4 把生产的动态路由接进 `route()` 之后才在生产路径上成立 | `RouterDependencies.drainTimeoutMs` 可配，`GodotServer` 传「转发超时 + 1 秒」；等待方从单个回调改成集合，并发的两次选实例各等各的（此前后一次覆盖前一次，前一次只能等到自己的超时） |
 | R-3 | nit | 排空到点没完成时，选实例报 `SELECT_FAILED`（不可重试），而实际情况是稍后重发即可；`SELECT_FAILED` 也没登记进错误码表 | 属实 | 新增 `RouterDrainTimeoutError`（`code` 为 `BUSY`），`godot_select_instance` 对它报 `BUSY`；`SELECT_FAILED` 与一直在用但没登记的 `INSTANCE_NOT_FOUND` 补登记进 `src/core/error-codes.ts` 与 `docs/error-codes.md` |
 | R-4 | nit | 实例切换进行中的动态路由调用返回不带错误码的纯文本，与「错误响应带 `retryable`」的契约不一致 | 属实：`GodotServer` 的动态 sender 里那一分支是裸的文本结果 | 改为 `buildSwitchInProgressResult()`：`BUSY`、`retryable: true`、提示稍后重发同一条调用 |
-| R-5 | nit | 错误位置行的函数名只认不含空白的写法，lambda 帧解析不出文件与行号 | 属实 | `parseLocation` 的函数名允许空格；加 lambda 帧用例。用例里的位置行是按引擎写法手写的，真引擎的 lambda 帧输出在本机引擎空闲后复核，结果记在 Obsidian 开发日志 |
+| R-5 | nit | 错误位置行的函数名只认不含空白的写法，lambda 帧解析不出文件与行号 | 属实 | `parseLocation` 的函数名允许空格；加 lambda 帧用例。用例里的位置行起初是按引擎写法手写的，随后用真引擎复核：Godot 4.5.1 / 4.6.3 / 4.7.2 / 4.8 四版一致输出 `at: <anonymous lambda> (res://x.gd:行)`，内联 lambda 与存进变量的 lambda 两种写法下，分析器都解析出文件、行号与函数名并附上源码片段（探针脚本与日志在仓库外 `C:/Users/wgt/AppData/Local/Temp/sb-20261219/experiments-lambda.mjs`、`exp-lambda-log.txt`） |
 
 顺带做的两处（不是审查发现）：`godot_select_instance` 出错分支的注释改准（实例不存在在选实例之前就被拒，报 `INSTANCE_NOT_FOUND`；`SELECT_FAILED` 现在只在等排空期间目标实例被移除这类情况下出现）；转发超时的源码契约测试先剥掉注释再数 `fetch(`，注释里出现这个字样不会被当成调用。
 
 **行为变化**：排空超时的错误码由 `SELECT_FAILED` 变为 `BUSY`、`retryable` 由 false 变为 true；实例切换进行中的动态路由调用由纯文本变为带 `retryable` 的 `BUSY` 报文。
 
-**验证**：相关测试 8 个文件 111 条通过（路由、路由报错、选实例工具、`analyze_error`、转发超时契约、`GodotServer`、二期验收、规则模板）；`npm run lint` 0 错误、531 条警告（预算 533，本笔没有新增警告）。最终树上的两版全量与 `check:gdscript` 记在 Obsidian 开发日志与收尾汇报里。
+**验证**：相关测试 8 个文件 111 条通过（路由、路由报错、选实例工具、`analyze_error`、转发超时契约、`GodotServer`、二期验收、规则模板）；`npm run lint` 0 错误、531 条警告（预算 533，本笔没有新增警告）。
+**最终树验证**（定版提交 `dd31275e`，console 版引擎，`--maxWorkers=2`）：Godot 4.8 全量 8464 通过 / 103 跳过 / 0 失败（共 8567 条，367 秒）；Godot 4.7.2 全量 8464 通过 / 103 跳过 / 0 失败（417 秒）；`check:gdscript` 在 4.8 与 4.7.2 下都是 errors=0 warnings=0。
+
+定版后的第一次 4.8 全量抓到一处漏项：规则模板改动后，由它派生的 verify-loop 技能文件没有跟着重生成（要跑 `npm run build:skills`），`test/skills/skill-builder.test.ts` 的一致性测试失败 1 条；重生成并入定版提交之后，才是上面的结果。23 项静态门禁查不出这一项。
+
+4.7.2 全量的第一次重跑没有跑完，记在这里备查：机器上当时没有 adb 服务进程，`test/e2e-full-tool-verification.test.ts` 的「logcat: 一次性快照」一条卡了 17 分钟，之后会话中断。成因在 `src/tools/android.ts`（早于本批）：它用 `execFileSync` 带管道起 adb，adb 客户端发现服务没在跑会把它拉起来，新起的服务继承了这次调用的输出管道，20 秒超时到点后调用仍然回不来；在测试之外先 `adb start-server` 再跑就正常。列为后续修复。
