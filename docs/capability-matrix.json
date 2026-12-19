@@ -1,5 +1,5 @@
 {
-  "version": "0.42.0",
+  "version": "0.42.1",
   "tools": [
     {
       "name": "analysis",
@@ -4410,7 +4410,7 @@
           "shards": {
             "type": "integer",
             "default": 1,
-            "description": "run_tests 分片数(默认 1=单进程现有行为)。>1 时:TS 侧枚举 test_script 目录下 *.gd(递归,排除 addons/ 段与 _ 前缀),蛇形均衡分 N 片,逐片生成临时 gutconfig 经 -gconfig= 显式覆盖项目 .gutconfig.json(防 dirs 附加合并),串行执行,失败/超时片不中断,汇总各片 Tests/Failed。大测试集防单进程 OOM(2026-11-12 反馈:单进程全量跑 22.5GB 死机)。GODOT_TEST_MODE env 透传到子进程(调用方 shell 设了才传)"
+            "description": "run_tests 分片数(默认 1=单进程现有行为)。>1 时:TS 侧枚举 test_script 目录下 *.gd(递归,排除 addons/ 段与 _ 前缀),蛇形均衡分 N 片,逐片生成临时 gutconfig 经 -gconfig= 显式覆盖项目 .gutconfig.json(防 dirs 附加合并),串行执行,失败/超时片不中断,汇总各片 Tests/Failed。大测试集防单进程 OOM(2026-11-12 反馈:单进程全量跑 22.5GB 死机)。GODOT_TEST_MODE 默认注入 1(外部显式设 0/false 关闭,其他值原样透传)"
           },
           "events_json": {
             "type": "string",
@@ -4489,8 +4489,8 @@
       },
       "size": {
         "descBytes": 330,
-        "schemaBytes": 3390,
-        "totalBytes": 3720
+        "schemaBytes": 3406,
+        "totalBytes": 3736
       },
       "annotations": {
         "readOnlyHint": false,

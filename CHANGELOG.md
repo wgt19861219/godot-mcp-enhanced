@@ -21,6 +21,40 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 - **test(integration): 模板与脚手架生成的脚本在真引擎下常驻编译检查(2026-12-19)**:修复模板、架构模板与三套脚手架(`2d-platformer`、`3d-fps`、`visual-novel`)生成的 `.gd` 此前只有字符串层面的断言,写出来能不能被引擎编译没有测试盯着。现在 `test/integration/gd-templates-compile-integration.test.ts` 把每一份产物交给真引擎 `--check-only`(没有 `extends` 的产物按它本来的用法包一层再编译),21 条;没有 `GODOT_PATH` 时整组跳过。只加测试,不改产物。来源:2026-12-18《五仓库借鉴点定向深挖》待实测 D 的常驻化。
 
+## [0.42.1] - 2026-12-19
+
+> 2026-12-19 对已推送的 47 笔提交(`a0801fd9..48cae3e0`)补做全面审查后的修复批次,版本四件套 0.42.0→0.42.1(patch)。不增删工具/action。本批先按 0.41.7 定版,与小件批次([0.42.0],基于同一基线)合并后重定为 0.42.1;工具文档与能力矩阵按合并后的代码重生成。
+>
+> **行为变化(使用方须知)**:
+>
+> 1. **路由路径校验放行网络地址**:属性值以 `http://`、`https://`、`ws://`、`wss://` 开头(协议名不分大小写)不再被当成资源路径拒掉——此前把 Label 文本设成 `https://godotengine.org` 会返回 `PATH_NOT_ALLOWED`。`file://`、`user://` 与未登记的协议照旧拒;声明为路径的参数(如 `scene_path`)传网址仍然拒。
+> 2. **`scene` 的 `remove_node` 按「解析到的节点是不是场景根」拒绝删根**:此前只按路径字面比较,`UI/..` 这类写法能绕过守卫,落到 GDScript 运行时报错,而且**进程退出码是 0**。现在报 `Cannot remove root node`、退出码 1,场景文件不变。
+> 3. **`scene` 的 `save_scene` 显式路径在 Windows 上不区分大小写**:引擎的 `ProjectSettings.localize_path` 按字面比较,盘符或目录大小写不同的项目内绝对路径(如 `d:/…` 对 `D:/…`)此前被误拒为「save path must be inside the project」。现在仅 Windows 回落到按不区分大小写比对项目根前缀并归一成 `res://`;macOS 与 Linux 行为不变(区分大小写的文件系统上,大小写不同的路径是另一个路径)。
+> 4. **`runtime` 的 `run_tests` 在输出超过 50 万字符时仍能读到汇总行**:此前超出部分一律丢弃,而 GUT 的汇总在最后,真实执行会被判成 `no_tests`。现在超出的输出进一个定长的尾部缓冲。
+> 5. **`script` 的 `project_replace` 回滚失败清单上限由 20 提到 200**:超出部分写明备份的命名规则(`<目标>.rollback-failed.bak`、它的编号变体,或仍叫 `<目标>.bak`);靠文本匹配 `... and N more` 的客户端需要跟着改。
+> 6. **`editor-e2e.yml` 工作流改名**为 `Editor E2E (daily + manual)`(实际触发一直是每日),失败时自动建的 issue 标题由 `Weekly` 改为 `Daily`;并新增一步跑 `save_scene` 路径守卫的端到端测试。job 名不变。
+>
+> **没改的**:锁文件本批不动,根版本仍是 `0.41.6`(小件批次升级依赖时由 npm 写入,见 [0.42.0]);`docs/reviews/` 两份审查归档里的状态记述是历史快照;`scaffold_gdextension` 的版本枚举仍到 4.7;`run_tests` 的退出码判定保持保守(退出码非 0 或有失败用例即 `failed`)。
+
+- **fix(core): 路径校验放行网络地址与 Godot 绝对节点路径(2026-12-19, commit 8f7cd78a)**:`src/core/routed-path-params.ts` 的 `resourceValueCandidates` 与保守扫描 `escapingScan` 此前把任何「协议://」开头的字符串当资源路径候选,`judgeCandidate` 对非 `res://` 的一律拒——`set_instance_property` 的 `value`、`add_node` / `edit_node` 的 `properties` 等声明为 resource-values 模式的键都受影响(12-01 的 `efa346e3` 引入)。现在两类字符串不取候选:网络地址(白名单 `http` / `https` / `ws` / `wss`,未登记的协议照旧拒);保守扫描里键名含 `node` 的 Godot 绝对节点路径(`/root/` 加不含 `. : @ / " %` 的段)——它在 Windows 与 POSIX 上都被当成项目外文件路径拒过(审查时写的「Windows 不受影响」经探针实测不成立)。键名不含 `node` 的参数与带点段的字符串(如 `/root/.ssh/id_rsa`)仍按文件路径查。回归测试 8 条(`test/core/routed-path-params.test.ts`),每条带「同位置的违规值仍被拒」的对照;25 条用例的只读探针修复前 10 条不符、修复后全部符合。
+
+- **fix(scene): `remove_node` 的根守卫按解析结果判定(2026-12-19, commit 8f7cd78a)**:`src/scripts/godot_operations.gd` 的 `remove_node` 在节点解析完成后补一道守卫:解析到的节点就是场景根时拒绝。修复前实测(Godot 4.7.2,Windows):`node_path` 传 `UI/..`、`./UI/..`、`/root/Main/UI/..` 都解析到场景根,`get_parent()` 为 null,在 `parent.remove_child` 处 GDScript 运行时报错后函数中止——进程退出码是 0,只留一段回溯与泄漏警告。回归测试 1 条(`test/scene-gd-operations-e2e.test.ts`);同文件补 1 条 `父名#子名` 回退写法的用例(2026-11-25 反馈引入的兼容分支此前没有测试)。
+
+- **fix(editor): `save_scene` 路径守卫在 Windows 上按不区分大小写比对项目根(2026-12-19, commit 8f7cd78a)**:审查时列为存疑的条目,用无头探针直接调 `validate_save_path` 实测为真——Godot 4.7.2 / Windows 下,项目根的全大写、全小写、仅盘符大小写不同、反斜杠加小写四种写法都被误拒,原样、反斜杠、`res://` 与空路径放行。`addons/godot_mcp_server/commands/scene_commands.gd` 的 `validate_save_path` 在 `localize_path` 没认出来且平台是 Windows 时,按不区分大小写比对项目根前缀,命中则归一成 `res://`;只在 Windows 放开,macOS 存在区分大小写的卷。独立审查之后加了两处加固:项目根补成恰好一个尾部斜杠(不假定各版本的 `globalize_path` 都带——不带时归一结果会多一个斜杠,前缀比对也会失去路径边界);反斜杠归一成 `/` 之后复查一次 `..`——`CommandHelpers.has_path_traversal` 只认正斜杠形式,`proj\..\x` 这类写法归一之后才显形,不复查会拼出带 `..` 的 `res://` 路径(这是回落分支本来会引入的回归,堵在这里;`has_path_traversal` 本身不认反斜杠是既有缺口,见本段末)。回归测试 3 条(`test/gdscript-unit.test.ts`,无头引擎直接调守卫函数):Windows 上三种大小写变体放行并归一成 `res://scenes/new.tscn`;非 Windows 上大小写不同的路径仍然拒(在 Linux CI 上执行);项目外、含 `..`、反斜杠形式的 `..` 三种路径各平台一致拒。写的时候踩到一个引擎事实并记下:4.7.2 上 `OS.has_feature("Windows")` 是 false、`OS.has_feature("windows")` 才是 true(平台标签是小写的),所以判断平台用 `OS.get_name() == "Windows"`。
+
+- **fix(runtime): `run_tests` 输出超限时保留尾部缓冲,并统一 `GODOT_TEST_MODE` 的说明(2026-12-19, commit 8f7cd78a)**:`runGutProcess` 的输出收集此前到 50 万字符后一律丢弃后续内容,而 GUT 的汇总行(`Tests:` / `Failed:` / `Totals`)在最后——大测试集的输出一截,计数归零,真实执行被判成 `no_tests`。现在超出的部分进一个 3.2 万字符的尾部缓冲,拼接处插一行截断标记。回归测试 1 条(`test/runtime.test.js`),变异检验:丢掉尾部缓冲后该用例报 `expected +0 to be 12`。同批把 `GODOT_TEST_MODE` 的过期说明统一成实际行为(默认注入 `1`,外部显式设 `0` / `false` 关闭,其他值原样透传):`shards` 参数描述、`run_tests 加固` 段的背景注释、规则库 `godot-mcp-engine-quirks.md` 与模板的对应条目(`docs/tools/runtime.md` 随版本重生成),`test/e2e-gut-shard.test.ts` 的头注释与用例标题同步。
+
+- **fix(script): `project_replace` 回滚失败清单上限由 20 提到 200(2026-12-19, commit 8f7cd78a)**:`src/tools/script/project-replace.ts` 的 `ATOMIC_WRITE_FAILED` 报文此前只列前 20 个没能恢复的文件,而给的建议是「把列出的备份逐个拷回目标」——第 21 个之后没列出,用户无从知道哪些文件已被替换。现在上限是 200,超出部分写明备份的命名规则。测试(`test/script-project-replace-rollback.test.js`):原「22 个只列 20」用例改为「22 个全部列出」与「203 个列 200、余 2 并说明」两条;补「写 `.tmp` 失败」「拷 `.bak` 失败」两条(两种故障下原件逐字节不变,`.tmp` / `.bak` 不留残留,报文写 `No target file was replaced`)。
+
+- **fix(test): `gdscript-check` 夹具去掉误提交的 `MCPBridge` autoload(2026-12-19, commit 8f7cd78a)**:`test/fixtures/gdscript-check/project.godot` 末尾的 `[autoload]` 段是 2026-10-26 手工审计跑 qa 自动装桥时留下的运行时产物(见 `.gitignore` 该目录 `mcp_bridge.gd` 的注释),它指向的桥脚本本身被忽略、不入库。此前全新克隆与 worktree 里,执行器一跑到这个夹具,`repairOrphanedBridgeAutoload`(`src/gdscript-executor.ts` 调用)就把 autoload 行当孤儿摘掉,改写了入库文件;主检出里留着一份 0.36.2 的旧副本则不摘,但加载的是过期桥脚本——本地与 CI 行为不一致(审查时测试面给的根因「Godot 在 `--import` 时摘的行」经实跑排除)。回归测试 2 条(`test/gdscript-unit.test.ts`):入库基线不含 `MCPBridge` autoload 行;执行器在夹具上跑过之后 `project.godot` 逐字节不变。
+
+- **ci: `save_scene` 路径守卫的端到端测试接进串行池与每日工作流(2026-12-19, commit 8f7cd78a)**:`test/e2e-testing-save-scene-path-guard.test.ts` 加进 `vitest.config.ts` 的并行池排除清单与 `godot-integration` 串行池收录清单,`editor-e2e.yml` 新增一步点名它(末尾的非空守门自动覆盖新报告)。此前它的文件头写着走该工作流,但没有任何步骤点名它、池清单也没收录:插件侧 `validate_save_path` 的 6 个用例从不运行,本地设 `E2E_EDITOR=1` 时它还留在并行池,与串行池的自 spawn 用例抢同一夹具、9090 端口与 secret(12-01 的 `b6d22cc7` 引入)。同文件把「weekly」措辞改准:触发注释(实际 `cron` 自 2026-08-11 起是每日)、工作流名、失败 issue 的标题与正文。接线后真跑出来的副作用(接续会话实测):editor 打开 `config/features` 写着 `4.6` 的夹具会升级版本号并重写 `test/fixtures/real-project/project.godot`——等于默认值的键被省略,`file_logging/enable_file_logging=false` 这条 base key 随之丢失——而用例原先只断连、杀进程,不还原。现在 `beforeAll` 在起 editor 之前备份该文件,`afterAll` 等 editor 退出后写回(内容没变不写)。不还原时工作区留下改动,紧随其后的全量里 P0-2a 契约测试(`test/p0-logfile-race-contract.test.ts`)读到缺 base key 的夹具即失败,Godot 4.7.2 与 4.8 都复现。同类的自 spawn editor 用例起编辑器的方式相同,本批没有逐个实测,也没有动。
+
+- **test: 补三处测试缺口(2026-12-19, commit 8f7cd78a)**:`doctor` 的版本边界值(`test/cli/doctor.test.ts`:下界 4.5 放行;4.4、5.x 与解析不出版本号的串判不支持并 exit 1);端口归属核验的默认命令通道(`src/core/port-listener-owner.ts` 的 `execCommand` 导出供测试,`test/core/port-listener-owner.test.ts` 用 Node 自身当无害命令覆盖成功、非零退出、可执行文件不存在、超时四种结局,不起 PowerShell);`#` 回退分支与 `project_replace` 的两条故障注入见上面各条。
+
+- **docs: 过期表述整理(2026-12-19, commit 8a52d0cd)**:`README.en.md` 的 Node.js 要求由 `>= 18` 改为 `>= 20`(与 `package.json` 的 engines 一致);三份使用指南抬头的「4.6+ 已测试」改为「兼容矩阵 4.5–4.8」;规则库 `godot-mcp-editor.md` 与模板里对 `websocket_server.gd` 端口常量的引用由过期的 `:3` `BASE_PORT` 改为 `_base_port := 9090` 且不再带行号;`ci.yml` 的矩阵注释补上 4.8。
+
+- **chore(release): 规则双副本同步并定版 `0.42.1`(patch)**:`package.json` 0.42.0→0.42.1(手改,不用会动锁文件的 `npm version`),经 `npm run version-sync` 同步 `manifest.json`、`addons/godot_mcp_server/plugin.cfg`、`server.json`、`Dockerfile`、`docs/使用指南.md`、`src/scripts/mcp_bridge.gd`(`BRIDGE_SCRIPT_VERSION`)六处;重跑 `npm run build-matrix` 与 `npm run gen:tool-docs`,`docs/tools` 46 个文档随版本重生成;不改 `package-lock.json`。本条先按 0.41.7 写成,与小件批次合并后重定 0.42.1:版本件经 `version-sync` 再同步一次,工具文档与能力矩阵按合并后的代码重跑 `build-matrix` 与 `gen:tool-docs`。
 
 ## [0.42.0] - 2026-12-19
 
