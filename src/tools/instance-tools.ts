@@ -105,12 +105,30 @@ export async function handleTool(
   return null;
 }
 
+/**
+ * 读注册表;已选实例不在这一次读到的清单里时再读一次。
+ * 注册表条目是写临时文件后改名替换的(mcp_bridge.gd 的 _write_registry_entry),替换过程中目标文件可能
+ * 短暂不存在或读不完整,读不完整的条目会被整条跳过。只凭一次读就同步路由器,会让一次恰好撞上的
+ * 列表调用把仍然活着的已选实例清掉。第二次读仍然不在,才当它真的消失。
+ */
+async function loadRegistrySettled(
+  manager: InstanceManager,
+  router: InstanceRouter | null,
+): Promise<Awaited<ReturnType<InstanceManager['loadFromRegistry']>>> {
+  const instances = await manager.loadFromRegistry();
+  const selectedId = router?.getSelectedId();
+  if (selectedId && !instances.some((inst) => inst.id === selectedId)) {
+    return manager.loadFromRegistry();
+  }
+  return instances;
+}
+
 async function handleListInstances(): Promise<ToolResult> {
   if (!_manager) {
     return textResult(JSON.stringify(opsError('NOT_INITIALIZED', 'InstanceManager not initialized. Set GODOT_MCP_MULTI_INSTANCE=true.')));
   }
 
-  const instances = await _manager.loadFromRegistry();
+  const instances = await loadRegistrySettled(_manager, _router);
   // 审查 Minor-3(2026-12-19 小件批次):注册表刷新后同步路由器的实例清单——此前只有选实例时才同步,
   // 实例消失后路由仍把它当「已选中」,「原实例已不在清单里」的报文在生产上几乎不会出现。
   _router?.updateInstances(_manager.getAllInstances());

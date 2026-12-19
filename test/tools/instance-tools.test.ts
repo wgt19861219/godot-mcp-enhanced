@@ -208,4 +208,52 @@ describe('godot_list_instances 顺手刷新路由(审查 Minor-3)', () => {
     expect(router.getSelectionDiagnosis().state).toBe('selected');
     expect(router.getSelectedId()).toBe('uuid-1');
   });
+
+  // 修复批独立审查次要 4 的复核:注册表条目是写临时文件后改名替换的,单次读可能恰好漏掉仍然活着的实例。
+  // 列表工具每次都同步路由器之后,这一漏会把已选实例清掉——修复前列表工具不碰路由器,选中是粘住的。
+  it('所选实例只是这一次没读到:再读一次,选中状态保持不变', async () => {
+    const { InstanceRouter: RealRouter } = await import('../../src/core/instance-router.js');
+    const router = new RealRouter({ instances: [testInstance], sendToInstance: async () => ({ content: [] }) });
+    await router.selectInstance('uuid-1');
+    const manager = makeManager([testInstance]);
+    (manager.loadFromRegistry as unknown as ReturnType<typeof vi.fn>)
+      .mockResolvedValueOnce([])
+      .mockResolvedValueOnce([testInstance]);
+    setInstanceManager(manager);
+    setInstanceRouter(router as unknown as InstanceRouter);
+
+    const result = await handleTool('godot_list_instances', {}, mockCtx);
+
+    expect(manager.loadFromRegistry).toHaveBeenCalledTimes(2);
+    expect(JSON.stringify(result)).toContain('"total":1');
+    expect(router.getSelectionDiagnosis()).toMatchObject({ state: 'selected' });
+    expect(router.getSelectedId()).toBe('uuid-1');
+  });
+
+  it('清单里确实没有已选实例时:再读一次也读不到,选中才清掉', async () => {
+    const { InstanceRouter: RealRouter } = await import('../../src/core/instance-router.js');
+    const router = new RealRouter({ instances: [testInstance], sendToInstance: async () => ({ content: [] }) });
+    await router.selectInstance('uuid-1');
+    const manager = makeManager([]);
+    setInstanceManager(manager);
+    setInstanceRouter(router as unknown as InstanceRouter);
+
+    await handleTool('godot_list_instances', {}, mockCtx);
+
+    expect(manager.loadFromRegistry).toHaveBeenCalledTimes(2);
+    expect(router.getSelectionDiagnosis()).toMatchObject({ state: 'lost' });
+  });
+
+  it('清单完整时只读一次', async () => {
+    const { InstanceRouter: RealRouter } = await import('../../src/core/instance-router.js');
+    const router = new RealRouter({ instances: [testInstance], sendToInstance: async () => ({ content: [] }) });
+    await router.selectInstance('uuid-1');
+    const manager = makeManager([testInstance]);
+    setInstanceManager(manager);
+    setInstanceRouter(router as unknown as InstanceRouter);
+
+    await handleTool('godot_list_instances', {}, mockCtx);
+
+    expect(manager.loadFromRegistry).toHaveBeenCalledTimes(1);
+  });
 });
