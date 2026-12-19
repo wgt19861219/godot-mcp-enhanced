@@ -20,3 +20,5 @@ description: "验证闭环 run_and_verify validate_scripts verify_delivery read_
 - 只跑 `run_and_verify` 不跑 `validate_scripts`（漏跨文件编译错误——两者可能不一致，以 run_and_verify 实跑为准但 validate_scripts 补跨文件依赖）
 - 运行时工具（signal/tilemap/particles 等）误认为持久化（headless 退出即丢失，持久化须 add_node + save_scene）
 - 忘记 `_mcp_done()`（execute_gdscript 片段模式超时）
+- 汇报验证结果时把可能的失败合并成一句「已验证」（同一次验证里有编译错误、运行期错误、引擎报错等几类，漏掉哪一类都会把没验证到说成验证过——每一种可能的失败各写一行：哪项检查、哪个文件、过了还是没过，不合并成「已验证」）
+- 把请求的值当成返回的值写进汇报（工具结果里回显的请求参数不等于实际生效的值——汇报读回到的值，不写请求的值）
