@@ -1,0 +1,19 @@
+# 真引擎原始输出(v4.7.2.stable.official.ed1daf0bf),2026-12-19 由仓库外的采集脚本重跑待实测 E 的样本得到,勿手改。
+# 样本: r6 加载不存在的场景后调用 | 触发脚本: project/r6.gd | 命令: godot --headless --path <project> --quit-after 3 --script r6.gd | 退出码: 0
+# 正文口径: 标准输出在前、错误输出在后,各保持原有先后;测试从第一条「---」之后开始读。
+---
+Godot Engine v4.7.2.stable.official.ed1daf0bf - https://godotengine.org
+
+
+ERROR: Cannot open file 'res://missing_scene.tscn'.
+   at: load (scene/resources/resource_format_text.cpp:1442)
+   GDScript backtrace (most recent call first):
+       [0] _init (res://r6.gd:4)
+ERROR: Failed loading resource: res://missing_scene.tscn.
+   at: _load (core/io/resource_loader.cpp:317)
+   GDScript backtrace (most recent call first):
+       [0] _init (res://r6.gd:4)
+SCRIPT ERROR: Attempt to call function 'instantiate' in base 'null instance' on a null instance.
+   at: _init (res://r6.gd:5)
+   GDScript backtrace (most recent call first):
+       [0] _init (res://r6.gd:5)

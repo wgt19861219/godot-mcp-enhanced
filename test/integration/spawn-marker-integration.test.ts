@@ -5,7 +5,7 @@
 //   3. 令牌在进程输出里只出现一次,就是脚本自己那一行结果。
 // 没有 GODOT_PATH 时整组跳过(沿用仓库里真引擎测试的 describe.skipIf 模式)。
 
-import { describe, it, expect, beforeAll, afterAll } from 'vitest';
+import { describe, it, expect, afterAll } from 'vitest';
 import { existsSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { tmpdir } from 'node:os';
@@ -51,9 +51,6 @@ function makeProject(tag: string, withHostileAutoload: boolean): string {
 
 describe.skipIf(!hasGodot)('spawn 脚本的随机标记(GODOT_PATH=' + (hasGodot ? 'set' : 'unset') + ')', () => {
   const made: string[] = [];
-  beforeAll(() => {
-    // 首次 headless 打开临时项目要建 .godot 缓存,先导入一次免得逐条计时
-  });
   afterAll(() => {
     for (const p of made) rmSync(p, { recursive: true, force: true });
   });

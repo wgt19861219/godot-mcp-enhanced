@@ -1,0 +1,15 @@
+# 真引擎原始输出(v4.7.2.stable.official.ed1daf0bf),2026-12-19 由仓库外的采集脚本重跑待实测 E 的样本得到,勿手改。
+# 样本: r8 字典 merge 传错参数类型 | 触发脚本: project/r8.gd | 命令: godot --headless --path <project> --quit-after 3 --script r8.gd | 退出码: 1
+# 正文口径: 标准输出在前、错误输出在后,各保持原有先后;测试从第一条「---」之后开始读。
+---
+Godot Engine v4.7.2.stable.official.ed1daf0bf - https://godotengine.org
+
+
+SCRIPT ERROR: Parse Error: Cannot find member "new" in base "Dictionary".
+   at: GDScript::reload (res://r8.gd:4)
+SCRIPT ERROR: Parse Error: Function "new()" not found in base Dictionary.
+   at: GDScript::reload (res://r8.gd:4)
+SCRIPT ERROR: Parse Error: Cannot infer the type of "d" variable because the value doesn't have a set type.
+   at: GDScript::reload (res://r8.gd:4)
+ERROR: Failed to load script "res://r8.gd" with error "Parse error".
+   at: load (modules/gdscript/gdscript_resource_format.cpp:46)

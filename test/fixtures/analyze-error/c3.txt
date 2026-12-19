@@ -1,0 +1,11 @@
+# 真引擎原始输出(v4.7.2.stable.official.ed1daf0bf),2026-12-19 由仓库外的采集脚本重跑待实测 E 的样本得到,勿手改。
+# 样本: c3 参数太少 | 触发脚本: project/c3.gd | 命令: godot --headless --path <project> --check-only --script c3.gd | 退出码: 1
+# 正文口径: 标准输出在前、错误输出在后,各保持原有先后;测试从第一条「---」之后开始读。
+---
+Godot Engine v4.7.2.stable.official.ed1daf0bf - https://godotengine.org
+
+
+SCRIPT ERROR: Parse Error: Too few arguments for "len()" call. Expected at least 1 but received 0.
+   at: GDScript::reload (res://c3.gd:4)
+ERROR: Failed to load script "res://c3.gd" with error "Parse error".
+   at: load (modules/gdscript/gdscript_resource_format.cpp:46)
