@@ -1,7 +1,7 @@
 // 批 B2 (2026-10-26): scene.commit restore point 作用域回滚测试。
 // restore-points 根目录经 GODOT_MCP_RESTORE_POINTS_DIR 指到项目内 tmp(磁盘卫生)。
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
-import { mkdtempSync, writeFileSync, mkdirSync, readFileSync, rmSync, utimesSync, readdirSync } from 'node:fs';
+import { mkdtempSync, writeFileSync, mkdirSync, readFileSync, rmSync, rmdirSync, utimesSync, readdirSync } from 'node:fs';
 import { createHash } from 'node:crypto';
 import { join } from 'node:path';
 import { existsSync } from 'node:fs';
@@ -34,6 +34,8 @@ beforeEach(() => {
 afterEach(() => {
   delete process.env.GODOT_MCP_RESTORE_POINTS_DIR;
   rmSync(ROOT, { recursive: true, force: true });
+  // 仓库根的 tmp/ 若是本文件建出来的也一并带走:只删得了空目录,别的会话或工具放在里面的文件不动
+  try { rmdirSync(join(process.cwd(), 'tmp')); } catch { /* 非空或本就不存在,不是本文件留下的 */ }
 });
 
 const projHash = (p: string) => createHash('md5').update(p.replace(/\\/g, '/')).digest('hex').slice(0, 8);

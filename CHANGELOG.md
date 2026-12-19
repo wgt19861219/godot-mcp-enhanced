@@ -28,6 +28,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - **test(unit): `gdscript-unit` 的纯函数用例有了显式超时预算(2026-12-19)**:这批用例是本文件里最早起 headless Godot 的。夹具没有导入缓存时,第一个用例要吃首次建缓存的全价——空闲机器上实测 7069ms(缓存建好后同一个用例 380ms),共用 `vitest.config.ts` 默认的 10 秒只剩不到三成余量,机器负载一高用例就被杀(全新克隆的全量里偶发 `Test timed out in 10000ms`,`docs\flaky-watchlist.md` 的 FLAKY-011)。现在 describe 级显式给 60 秒,预算与同文件后面 `validate_save_path` 三条用例的相同;用例自己的执行器预算仍是 30 秒,超了它仍然失败。同文件另外三个没有自己超时的 describe 没动(`mcp_bridge` 参数守卫、夹具入库基线、`CommandHelpers` Array 分量守卫;都不是最早起引擎的,也没见过失败),记为观察名单里的同族暴露面。
 
 - **test(unit): `check-changelog-sync` 的用例有了显式超时预算(2026-12-19,第四轮全维度审查 M-1)**:这批用例每个都要在临时仓库里串行起一批子进程,共用 `vitest.config.ts` 默认的 10 秒;空闲机器上单条 555–1120 毫秒,全量负载下越线,`Test timed out in 10000ms`(`docs\flaky-watchlist.md` 的 FLAKY-013)。三个 describe 各给 60 秒。Vitest 4.1.12 下 describe 级超时对内部用例生效,这次用一次性探针实测过(两种写法各一条睡 11.5 秒的用例通过,没有 describe 超时的对照组 10 秒超时失败)。同一轮全量里本文件 18 条全过,没有 `timed out`。
+- **test(unit): `scene-commit-restore` 收尾时带走自己建出来的空 `tmp/` 目录(2026-12-19,第四轮全维度审查 L-3)**:这个文件把还原点根目录指到仓库根的 `tmp/`,`afterEach` 此前只删自己那一级,留下空的 `tmp/`。现在顺带删空的 `tmp/`:只删得了空目录,别的会话或工具放在里面的文件不动。订正审查里的一处归因:全量后 `git status` 里的 `?? tmp/` 不是这个测试造成的——git 不显示空目录,那一行来自别的工具放在 `tmp/` 里的文件;这次改动清掉的是磁盘上的空目录,`git status` 要不要显示 `tmp/` 仍取决于里面有没有别人的文件。
 
 ## [0.42.1] - 2026-12-19
 
