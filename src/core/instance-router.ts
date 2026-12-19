@@ -209,7 +209,9 @@ export function buildNoSelectionResult(
 
   let candidate: InstanceInfo | undefined;
   if (diagnosis.state === 'lost') {
-    candidate = instances.find(i => samePath(i.projectPath, diagnosis.lost.projectPath));
+    // 同项目的新实例只有唯一一个时才当候选;同项目起了多个时不替调用者选(与下面按 project_path 找的规则同口径)。
+    const hits = instances.filter(i => samePath(i.projectPath, diagnosis.lost.projectPath));
+    if (hits.length === 1) candidate = hits[0];
   }
   const requested = typeof opts.toolArgs.project_path === 'string' ? opts.toolArgs.project_path.trim() : '';
   if (!candidate && requested) {

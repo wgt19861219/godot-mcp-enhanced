@@ -24,7 +24,9 @@ describe('gateAnthropicToolMeta(2026-12-19)', () => {
   });
 
   it('版本更旧或未知:剥掉 anthropic/ 键,其余 meta 保留,剥空则连 _meta 一起删', () => {
-    for (const version of ['2025-03-26', undefined]) {
+    // 独立审查 Minor-5(2026-12-19):请求信封里的版本值由客户端自报,不是 YYYY-MM-DD 形状的
+    // ('latest'、补零不对的、空串)同样按未知处理,不能靠字符串比较蒙混过去。
+    for (const version of ['2025-03-26', undefined, 'latest', '2025-6-18', '']) {
       const out = gateAnthropicToolMeta(sample(), version);
       expect(out[0]).toEqual({ name: 'godot_get_context' });
       expect('_meta' in out[0]!).toBe(false);

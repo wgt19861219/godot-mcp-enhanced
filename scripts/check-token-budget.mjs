@@ -169,8 +169,9 @@ async function printProfileExposure(projectRoot, tools) {
     for (const n of toolNames) bytes += byName.get(n) ?? 0;
     const known = [...toolNames].filter(n => byName.has(n)).length;
     console.log('  %s %dB (~%d tokens), %d 工具(组: %s)', profile.padEnd(10), bytes, Math.round(bytes / 4), known, groups.join(','));
-    // 只有进了该 profile 的 alwaysLoad 工具才按定义计,不在 profile 里的按名字计
-    const start = sessionStartBytes(tools, new Set([...toolNames].filter(n => alwaysLoaded.has(n))));
+    // 只有进了该 profile 的 alwaysLoad 工具才按定义计,不在该 profile 里的工具不进 tools/list,不占会话开始的上下文,不计
+    const inProfile = tools.filter(t => toolNames.has(t.name));
+    const start = sessionStartBytes(inProfile, new Set([...toolNames].filter(n => alwaysLoaded.has(n))));
     maxSessionStart = Math.max(maxSessionStart, start);
     console.log('  %s 会话开始占用 %dB (~%d tokens)', profile.padEnd(10), start, Math.round(start / 4));
   }

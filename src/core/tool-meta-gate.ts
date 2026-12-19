@@ -20,10 +20,13 @@ type WithMeta = { name: string; _meta?: Record<string, unknown> };
 /**
  * 协商到的协议版本低于 ANTHROPIC_META_MIN_PROTOCOL(或未知)时,剥掉每个工具 `_meta` 里所有
  * `anthropic/` 键;剥空则连 `_meta` 一起删。够新时原样返回(同一个数组引用)。
- * 版本号是 `YYYY-MM-DD` 形式,按字符串比较即按时间先后。
+ * 版本号是 `YYYY-MM-DD` 形式,按字符串比较即按时间先后;不是这个形状的按未知处理。
  */
+const PROTOCOL_DATE_SHAPE = /^\d{4}-\d{2}-\d{2}$/;
+
 export function gateAnthropicToolMeta<T extends WithMeta>(tools: T[], protocolVersion: string | undefined): T[] {
-  if (protocolVersion !== undefined && protocolVersion >= ANTHROPIC_META_MIN_PROTOCOL) return tools;
+  // 请求信封里的版本值由客户端自报('latest' 之类靠字符串比较会蒙混过去),所以先验形状。
+  if (protocolVersion !== undefined && PROTOCOL_DATE_SHAPE.test(protocolVersion) && protocolVersion >= ANTHROPIC_META_MIN_PROTOCOL) return tools;
   return tools.map(tool => {
     const meta = tool._meta;
     if (!meta || !Object.keys(meta).some(k => k.startsWith(ANTHROPIC_META_PREFIX))) return tool;

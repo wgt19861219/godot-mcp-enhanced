@@ -15,13 +15,25 @@
 
 ## 进度（执行中更新，压缩后从这里接续）
 
-- **已完成并提交**：Task 0（基线）；Task 1 `37b8dcda`；Task 2 `a491c4d6`；Task 3 `950fa6d6`；Task 4 `4264bdf8`；Task 5 `5e8f0bf7`。计划文档本身 `fc64a200`。Task 9（威胁模型）：`9c8713c2` 与随后一笔 2.4 节订正。
-- **待实测结论（2026-12-19，Godot 4.6.3 / 4.7.2 / 4.8 三版一致；原始输出在仓库外 `C:/Users/wgt/AppData/Local/Temp/sb-20261219/exp-log.txt`，脚本是同目录的 `experiments2.mjs`）**：
-  - A（警告升成错误）风险坐实：把引擎认识的全部警告（三版分别 48 / 49 / 50 条）设为 2 后，`mcp_bridge.gd`、`inspect_node.gd`、`query_scene_tree.gd` 三个自有脚本 `--check-only` 退出码 1；实际调用 `inspect_node` 与 `query_scene_tree` 返回的是错误载荷（`success,error,raw_output`），即调用失败。修复（加 `@warning_ignore_start` 清单并补集成测试）列为下一批，本计划不动手。
-  - B（固定标记）风险坐实：临时项目的 autoload 在 `_enter_tree`、`_ready` 里各打印一行带 `___MCP_RESULT___` 前缀的假结果，`inspect_node` 返回伪造的那条。已写进 `docs/THREAT_MODEL.md` 2.5 节已知限制 ② 与诚实边界第 9 条；修复（每次运行的随机标记）列为下一批。
-  - D（模板编译）通过：修复模板与架构模板按「片段包装」口径共 22 项（T001、T002、T004–T011、A001、A003、A004、7 个脚手架脚本），三版 `--check-only` 全部退出码 0；T003、A002 按源码注释跳过。按「原样独立编译」的口径有 8 项不过，原因是它们是要粘进函数体的片段。
-- **未动**：Task 6（SDK 升级）、Task 7 收尾（把 A/B/D 写进 Obsidian 日志）、Task 8（待实测 C）、Task 10（规则模板，先问用户落点与措辞）、Task 11（待实测 E，unslop 侧先问用户）、Task 12（仓库简介）、Task 13（验证、审查、落档）。
-- **要带进收尾汇报**：Task 4 用了约 25 次调用，超过单子问题 20 次的上限（横跨 4 个文件，不是卡住）；Task 9 用了约 17 次，范围比计划多了 2.2 节与 2.4 节的行号订正（同一份文档里的同类过期引用），其余各节行号没有重核（抽查：2.1 节两个函数实际在 `path-utils.ts:156`、`:270`，文档写的区间起点偏了几行）；Task 5 过程中修掉两处自己引入的问题；B8 目前只有机制加多实例一个使用点；威胁模型年表只收了对得上的 7 笔，`6872ba09`（白名单前缀语义）与 `013fc718`（machine-audit 串行化）在变更记录里对不上，没有收。
+- **已完成并提交**：Task 0（基线）；Task 1 `37b8dcda`；Task 2 `a491c4d6`；Task 3 `950fa6d6`；Task 4 `4264bdf8`；Task 5 `5e8f0bf7`；Task 9 `9c8713c2`、`36015fe1`；回归修复 `8763a0ee`；Task 6 `08249518`；Task 2 的缺陷修复 `1f2664fb`；独立审查处置一笔（哈希见 `git log`，审查文档是 `docs/reviews/2026-12-19-small-borrowings-batch.md`）。计划文档本身 `fc64a200`、`89adb6fd`。Task 12（GitHub 仓库简介）已改并读回一致，不涉及仓库文件。
+- **独立审查结论**：审查子代理跑在 Flash 档，原判 With fixes；实现者逐条复核后处置——Important 1 条已修，Minor 修 4 条、记录不改 4 条、核实后判不成立 1 条。逐条见审查文档。
+- **执行偏差**：
+  - Task 1 曾把「全是未知组名时回退 minimal」搬进 `resolveProfile`，改掉了它「返回空集、由 `ToolDispatcher` 兜底」的既有契约；全量测试抓到后恢复（`8763a0ee`）。此前每项只跑了定向测试，没覆盖到那两个文件。
+  - Task 2 的测试用的是手写的位置行（`at: res://player.gd:4`），真引擎的写法解析不了、片段附不上；待实测 E 抓到后按真实格式修复（`1f2664fb`）。
+  - Task 4 的 Review Focus #4 对旧行为的描述不准确：基点上生产用的动态 sender 本来就没有 try/catch，网络异常一直是抛出后由上层分类；带 try/catch 的是 router 依赖里从未上生产的那个 `sendToInstance`。「sender 可抛」是有意的契约，生产路径的失败语义没变。
+  - Task 9 的范围比计划多了 2.2 节与 2.4 节的行号订正（同一份文档里的同类过期引用）；2.4 节里 `confirm_and_execute` 分支的行号是审查指出后才补订正的。
+  - Task 6 的提交比计划要求的早一步：计划写的是两版全量通过后再提交，实际是 Godot 4.7.2 全量通过后提交，Godot 4.8 的全量在最终树上补。
+  - `/verify` 在本分支的测试项恒为 `TOO_BROAD`（按改动挑出 381 个测试文件，超过内循环 300 的上限），状态行恒为 `NOT_READY`，测试靠两版全量兜底。
+- **待实测结论（2026-12-19；原始输出都在仓库外 `C:/Users/wgt/AppData/Local/Temp/sb-20261219/`）**：
+  - A（警告升成错误）风险坐实，Godot 4.6.3 / 4.7.2 / 4.8 三版一致：把引擎认识的全部警告（三版分别 48 / 49 / 50 条）设为 2 后，`mcp_bridge.gd`、`inspect_node.gd`、`query_scene_tree.gd` 三个自有脚本 `--check-only` 退出码 1；实际调用 `inspect_node` 与 `query_scene_tree` 返回的是错误载荷，即调用失败。修复（加 `@warning_ignore_start` 清单并补集成测试）列为下一批，本计划不动手。日志 `exp-log.txt`。
+  - B（固定标记）风险坐实，三版一致：临时项目的 autoload 在 `_enter_tree`、`_ready` 里各打印一行带 `___MCP_RESULT___` 前缀的假结果，`inspect_node` 返回伪造的那条。已写进 `docs/THREAT_MODEL.md` 2.5 节已知限制 ② 与诚实边界第 9 条；修复（每次运行的随机标记）列为下一批。
+  - C（alwaysLoad）：线上一侧已证——两份真实构建走 stdio 握手，协商到 2025-06-18 或 2025-11-25 时 `godot_get_context._meta` 带 `anthropic/alwaysLoad`（定义 2921B，多 38 字节），协商到 2024-11-05 时不带。客户端一侧未证——嵌套的 `claude -p` 会话不延迟加载 MCP 工具，嵌套会话的模型调用又因凭据不可用失败，分辨不出差别；合并后要在真正的交互会话里开新会话确认。日志 `claude-p-*.jsonl`，脚本 `experiments-c.mjs`。
+  - D（模板编译）通过：修复模板与架构模板按「片段包装」口径共 22 项，三版 `--check-only` 全部退出码 0；T003、A002 按源码注释跳过。按「原样独立编译」的口径有 8 项不过，原因是它们是要粘进函数体的片段。
+  - E（`analyze_error` 对真实报错）：enhanced 一侧做了——临时项目里 15 个各带一种常见错误的小脚本，用 Godot 4.7.2 跑出真实报错再喂给分析器。抓到并修掉 Task 2 的缺陷（见上）；修后脚本侧 17 条错误都带文件、行号与片段。看到但没改的建议质量问题：未定义标识符、参数太少、类型不符都归成「检查冒号、缩进、拼写」；`null instance`、`previously freed` 没判成 `null_reference`；越界、除零、已释放对象只有一句通用建议；编译错误后面那条 `Failed to load script` 被当成第二条错误计数；建议文本里有「..」双句号。unslop 一侧没做（要运行下载来的第三方脚本，留给用户定）。日志 `exp-e-log.txt`，脚本 `experiments-e.mjs`。
+- **环境变化**：`C:/Users/wgt/AppData/Local/Temp/comp-20261218/` 已被清掉，原来的符号链接预检脚本与本地 CI 等价检查脚本都没了。预检脚本重写在 `C:/Users/wgt/AppData/Local/Temp/sb-20261219/preflight-symlink.mjs`（已验证可用）；CI 等价检查脚本照 `.github/workflows/ci.yml` 的 `check` 作业重写为同目录的 `ci-checks.sh`（23 项静态检查）。
+- **留给用户定、本轮不动**：Task 10（规则模板两条，会连带升版本），写成提案放进收尾汇报；Task 11 的 unslop 一侧。
+- **未动**：收尾的 Godot 4.8 全量与 `check:gdscript`（都要起引擎，等本机引擎空闲）、Obsidian 开发日志、记忆、收尾汇报。
+- **要带进收尾汇报**：Task 4 用了约 25 次调用，超过单子问题 20 次的上限（横跨 4 个文件，不是卡住）；Task 9 用了约 17 次；威胁模型其余各节行号没有重核（抽查：2.1 节两个函数实际在 `path-utils.ts:156`、`:270`，文档写的区间起点偏了几行）；B8 目前只有机制加多实例一个使用点；威胁模型年表只收了对得上的 7 笔，`6872ba09`（白名单前缀语义）与 `013fc718`（machine-audit 串行化）在变更记录里对不上，没有收；SDK 2.6.0 把低层 `Server` 类与 `getClientCapabilities` / `getClientVersion` 标为弃用，本仓库依赖它们，迁移代价没评估；「所选实例已消失」的报文在生产上很少出现（实例列表工具不刷新 router，属既有行为）；仓库简介里「secure sandbox」的措辞比威胁模型的自述（防误操作层）强，没动；`alwaysLoad` 的文档依据是官方 MCP 文档（经子代理转引，实现者自己抓不了那一页）。
 
 ## Global Constraints
 

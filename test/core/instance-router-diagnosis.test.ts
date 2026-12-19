@@ -119,4 +119,14 @@ describe('buildNoSelectionResult(2026-12-19)', () => {
     expect(e.next_call).toBeUndefined();
     expect(e.suggestion).toContain('原实例已不在清单里');
   });
+
+  // 独立审查 Minor-2(2026-12-19):同项目起了多个实例时,不能取清单里第一个当候选。
+  it('选中的实例消失、同项目起了两个实例:不替调用者选,suggestion 逐个列出', () => {
+    const a2 = makeInstance({ id: 'a2', projectPath: 'D:/games/a', projectName: 'a', port: 65003 });
+    const a3 = makeInstance({ id: 'a3', projectPath: 'D:/games/a', projectName: 'a', port: 65004 });
+    const e = parse(buildNoSelectionResult({ state: 'lost', lost: a }, [a2, a3, b], { selectVisible: true, toolArgs: {} }));
+    expect(e.next_call).toBeUndefined();
+    expect(e.suggestion).toContain('a2');
+    expect(e.suggestion).toContain('a3');
+  });
 });

@@ -76,7 +76,7 @@ MCP client ──stdio──▶ enhanced server ──127.0.0.1:WS──▶ edit
 
 ### 2.4 危险操作确认令牌(out-of-band elicitation)★ 强门控
 
-- **机制**:`src/core/guard.ts:80`(`createPendingToken`,`randomBytes(18).base64url` ≈ 144 bits)、`:127`(`consumeToken`)、`:144`(`peekToken`,P0-2 MRTR 两轮)。`ToolDispatcher.ts:336-397` confirm_and_execute 分支:经 MCP `elicitation/create` 协议(server→client→**user UI**)问用户,out-of-band。
+- **机制**:`src/core/guard.ts:80`(`createPendingToken`,`randomBytes(18).base64url` ≈ 144 bits)、`:127`(`consumeToken`)、`:144`(`peekToken`,P0-2 MRTR 两轮)。`src/core/ToolDispatcher.ts:412-414`(confirm_and_execute 分支入口)→ `_handleConfirmAndExecute`(`:500` 起)→ `_confirmExecute`(`:975` 起):经 MCP `elicitation/create` 协议(server→client→**user UI**)问用户,out-of-band。
 - **防 AI 自读自确认**:**核心机制**。`src/core/guard.ts:118-126` 注释:单客户端 caller/session 绑定不堵 AI 自确认(AI 同 session 产生+消费 token),**由 confirm_and_execute 的 out-of-band elicitation gate 堵** —— AI 经 tools/call 通道无法伪造 elicitation 响应。
 - **判定**:**强门控(防 AI 自确认)**。token 强度防猜测/暴力;elicitation out-of-band 是真隔离 AI 单 session 自确认。
 - **已知限制**:① `GODOT_MCP_ALLOW_UNSAFE_CONFIRM=true` 降级为纯 token(同 session AI 自确认即过,仅可信本地/CI);② client 不支持 elicitation 时走最严 path(中止,UX 受损)。
