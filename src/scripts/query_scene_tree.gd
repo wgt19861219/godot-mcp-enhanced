@@ -1,5 +1,18 @@
 extends SceneTree
 
+# WA: 2026-12-19 待实测 A:本脚本是在用户的项目里跑的,项目若把 GDScript 警告设成「当成错误」(debug/gdscript/warnings/*=2),
+# 原写法会让整个脚本编译失败(Godot 4.5.1 / 4.6.3 / 4.7.2 / 4.8 一致)。下面整文件关掉的是它实际触发的警告标识符,
+# 只列四版引擎都认识的;不写 @warning_ignore_end——放在文件末尾本身就是解析错误,不闭合时区域自动到文件末尾。
+# 改了写法、冒出别的警告时把它补进来——test/integration/own-scripts-warnings-as-errors-integration.test.ts 会报出来。
+# 勿删,见 2026-12-19 日志
+@warning_ignore_start(
+	"inferred_declaration",
+	"shadowed_variable_base_class",
+	"unsafe_call_argument",
+	"unsafe_method_access",
+	"untyped_declaration"
+)
+
 # Query scene tree at runtime — returns resolved property values
 # Usage: godot --headless --path <project> --script query_scene_tree.gd <json_params>
 # Params: { "scene_path": "res://scenes/main.tscn", "max_depth": 5 }

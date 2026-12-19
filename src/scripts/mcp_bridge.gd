@@ -1,6 +1,26 @@
 @tool
 extends Node
 
+# WA: 2026-12-19 待实测 A:本脚本是在用户的项目里跑的,项目若把 GDScript 警告设成「当成错误」(debug/gdscript/warnings/*=2),
+# 原写法会让整个脚本编译失败(Godot 4.5.1 / 4.6.3 / 4.7.2 / 4.8 一致)。下面整文件关掉的是它实际触发的警告标识符,
+# 只列四版引擎都认识的;不写 @warning_ignore_end——放在文件末尾本身就是解析错误,不闭合时区域自动到文件末尾。
+# 改了写法、冒出别的警告时把它补进来——test/integration/own-scripts-warnings-as-errors-integration.test.ts 会报出来。
+# 勿删,见 2026-12-19 日志
+@warning_ignore_start(
+	"incompatible_ternary",
+	"inferred_declaration",
+	"int_as_enum_without_cast",
+	"return_value_discarded",
+	"shadowed_variable",
+	"shadowed_variable_base_class",
+	"unsafe_call_argument",
+	"unsafe_cast",
+	"unsafe_method_access",
+	"unsafe_property_access",
+	"untyped_declaration",
+	"unused_parameter"
+)
+
 ## MCP Bridge Autoload — TCP + NDJSON protocol
 ## Install as autoload in project.godot to enable runtime game control via MCP.
 ## Default port: 9081 (env GODOT_MCP_BRIDGE_PORT 可覆盖起点;未指定时起始候选在 9081-9090 内
@@ -1182,11 +1202,14 @@ func _process_buffer_bytes(peer: StreamPeerTCP, pid: int) -> bool:
 			elif d_kind == "call_method_async":
 				# 坑4(2026-08-21 反馈批): call_method await_completion —— fire-and-forget 启动协程,
 				# 完成后由协程自身推送响应(不阻塞本 packet 循环;peer 断开则丢响应,同 pending 推送模式)。
-				_await_call_method_and_respond(peer.get_instance_id(), d["id"], str(p["path"]), p["method"], p["args"], bool(p.get("player_mode", false)))
+				# WA: 2026-12-19 用方法引用调用,不直接调用——4.6 起直接调用协程不加 await 会触发 missing_await 警告(项目把警告设成错误即编译失败),
+				# 而 4.5.1 的 @warning_ignore 不认识这个标识符,写进文件头的忽略区域会让 4.5.1 解析失败。运行时一样:同步执行到协程第一个 await 为止。
+				# 勿改回直接调用,见 2026-12-19 日志
+				_await_call_method_and_respond.call(peer.get_instance_id(), d["id"], str(p["path"]), p["method"], p["args"], bool(p.get("player_mode", false)))
 			elif d_kind == "click_verify":
 				# P3-2 (2026-09-11): click_button real_event 同款 fire-and-forget 协程——
-				# press/release 注入 + 等 4 帧读信号计数 + 推送响应。
-				_await_click_verify_and_respond(peer.get_instance_id(), d["id"], str(p["path"]))
+				# press/release 注入 + 等 4 帧读信号计数 + 推送响应。(用方法引用调用的原因见上一条 call_method_async 的 WA 注释)
+				_await_click_verify_and_respond.call(peer.get_instance_id(), d["id"], str(p["path"]))
 			else:
 				push_warning("bridge: unknown deferred kind: %s" % d_kind)
 		else:
