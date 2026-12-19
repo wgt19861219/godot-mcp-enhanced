@@ -721,6 +721,12 @@ func remove_node(params):
 		log_error("Node not found: " + params.node_path)
 		cleanup_and_quit([scene_root], 1)
 		return
+	# 2026-12-19 推送后审查修复:根守卫原是路径字面比较,"UI/.." 这类解析到根节点的写法
+	# 绕过后在 get_parent() 为 null 处运行时报错。按解析结果判,不按写法判。
+	if node == scene_root:
+		log_error("Cannot remove root node")
+		cleanup_and_quit([scene_root], 1)
+		return
 	var parent = node.get_parent()
 	var node_name = str(node.name)
 	parent.remove_child(node)

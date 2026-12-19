@@ -40,7 +40,8 @@ export type CommandRunner = (file: string, args: string[], timeoutMs: number) =>
 /** 单次查询的上限。只在降级决策点调用(每次握手至多一次),不频繁。 */
 const PROBE_TIMEOUT_MS = 8_000;
 
-const execCommand: CommandRunner = (file, args, timeoutMs) =>
+/** probeListenerOwner 不注入 runner 时用的默认通道。导出仅供测试(2026-12-19 推送后审查补测)。 */
+export const execCommand: CommandRunner = (file, args, timeoutMs) =>
   new Promise((resolve) => {
     try {
       execFile(file, args, { timeout: timeoutMs, windowsHide: true, encoding: 'utf-8' }, (err, stdout) => {

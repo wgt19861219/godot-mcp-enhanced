@@ -6,9 +6,15 @@
 // test_run action 真跑该 suite。套件不依赖活动场景,无 skip 分支:suite 返 error 直接失败。
 //
 // 前提:E2E_EDITOR=1 + GODOT_PATH + GUI editor。CI godot-matrix 跑不了(headless),
-// 走 .github/workflows/editor-e2e.yml weekly + manual 触发。
+// 走 .github/workflows/editor-e2e.yml(每日 cron + 手动触发)。
+// 2026-12-19 推送后审查修复:此前该 workflow 没有步骤点名本文件,vitest.config.ts 的两个池
+// 清单也没收录,用例从不运行;E2E_EDITOR=1 时还会留在并行池与串行池的自 spawn e2e 互踩。
+// 现已加进 godot-integration 串行池(共用 real-project / 9090 / mcp_editor.key)。
+// 接线后实测:editor 打开低版本项目会升级 config/features 并重写夹具的 project.godot(等于默认值的
+// 键被省略,base key file_logging/enable_file_logging=false 随之丢失)。不还原会留下工作区改动,并让
+// 随后的 P0-2a 契约测试读到缺 base key 的夹具而失败——beforeAll 备份,afterAll 等 editor 退出后写回。
 import { describe, it, expect, beforeAll, afterAll } from 'vitest';
-import { existsSync } from 'fs';
+import { existsSync, readFileSync, writeFileSync } from 'fs';
 import { spawn, type ChildProcess } from 'child_process';
 import { resolve, dirname } from 'path';
 import { fileURLToPath } from 'url';
@@ -52,8 +58,11 @@ describe.skipIf(!canRun)('e2e testing: save_scene_path_guard suite 经 editor te
   let editor: ChildProcess | null = null;
   let conn: EditorConnection | null = null;
   let exec: EditorToolExecutor | null = null;
+  let originalProjectGodot: Buffer | null = null;
 
   beforeAll(async () => {
+    // 备份夹具的 project.godot(见文件头):须在 spawn editor 之前读
+    originalProjectGodot = readFileSync(resolve(REAL_PROJECT, 'project.godot'));
     // spawn editor 非 detached(拿可 kill 的 pid)+ 等就绪(WS 9090 LISTEN)
     editor = spawn(GODOT_PATH, ['--editor', '--path', REAL_PROJECT], {
       stdio: ['ignore', 'pipe', 'pipe'],
@@ -84,12 +93,23 @@ describe.skipIf(!canRun)('e2e testing: save_scene_path_guard suite 经 editor te
     exec = new EditorToolExecutor(conn);
   }, 60_000);
 
-  afterAll(() => {
+  afterAll(async () => {
     try { conn?.disconnect(); } catch { /* best effort */ }
     if (editor && editor.exitCode === null) {
-      try { editor.kill('SIGKILL'); } catch { /* best effort */ }
+      const proc = editor;
+      const exited = new Promise<void>((done) => {
+        proc.once('exit', () => done());
+        setTimeout(done, 2000); // 兜底:最多等 2 秒
+      });
+      try { proc.kill('SIGKILL'); } catch { /* best effort */ }
+      await exited;
     }
-  });
+    // editor 退出后写回夹具;内容没变就不写,免得白动 mtime
+    const projectGodotPath = resolve(REAL_PROJECT, 'project.godot');
+    if (originalProjectGodot && !readFileSync(projectGodotPath).equals(originalProjectGodot)) {
+      writeFileSync(projectGodotPath, originalProjectGodot);
+    }
+  }, 10_000);
 
   it('test_run suite=save_scene_path_guard 返测试结果(failed=0)', async () => {
     const result = await exec!.execute('testing', {

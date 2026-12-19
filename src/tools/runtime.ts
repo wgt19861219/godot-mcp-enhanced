@@ -142,7 +142,7 @@ export function getToolDefinitions(): Tool[] {
           preview: { type: 'boolean', default: false, description: '预览模式:禁用自动停止,游戏窗口常驻,用户关窗即结束(AI 改完代码/场景后的人工视觉验证);默认不与 wait_for_bridge 组合(bridge 未就绪会终止游戏,见规则)' },
           test_script: { type: 'string', description: '测试脚本或目录路径（默认 res://test/）', default: 'res://test/' },
           quit_flag: { type: 'string', enum: ['gquit', 'gexit'], default: 'gquit', description: 'run_tests 的 GUT 退出标志。默认 gquit(GUT ≤9.5);GUT 9.6+ 移除 -gquit(报 Unknown arguments: -gquit)时切 gexit' },
-          shards: { type: 'integer', default: 1, description: 'run_tests 分片数(默认 1=单进程现有行为)。>1 时:TS 侧枚举 test_script 目录下 *.gd(递归,排除 addons/ 段与 _ 前缀),蛇形均衡分 N 片,逐片生成临时 gutconfig 经 -gconfig= 显式覆盖项目 .gutconfig.json(防 dirs 附加合并),串行执行,失败/超时片不中断,汇总各片 Tests/Failed。大测试集防单进程 OOM(2026-11-12 反馈:单进程全量跑 22.5GB 死机)。GODOT_TEST_MODE env 透传到子进程(调用方 shell 设了才传)' },
+          shards: { type: 'integer', default: 1, description: 'run_tests 分片数(默认 1=单进程现有行为)。>1 时:TS 侧枚举 test_script 目录下 *.gd(递归,排除 addons/ 段与 _ 前缀),蛇形均衡分 N 片,逐片生成临时 gutconfig 经 -gconfig= 显式覆盖项目 .gutconfig.json(防 dirs 附加合并),串行执行,失败/超时片不中断,汇总各片 Tests/Failed。大测试集防单进程 OOM(2026-11-12 反馈:单进程全量跑 22.5GB 死机)。GODOT_TEST_MODE 默认注入 1(外部显式设 0/false 关闭,其他值原样透传)' },
           // ── Recording parameters (merged, v0.18.0) ──
           events_json: { type: 'string', description: '录制：JSON 格式的事件序列字符串' },
           file_name: { type: 'string', description: '录制保存:始终自动命名 recording_YYYYMMDD_HHmmss.json(file_name 入参被忽略);但 file_name 须匹配 recording_*.json 格式(否则 INVALID_FILE_NAME),禁止含 / \\\\ ..' },
@@ -469,7 +469,8 @@ export async function executeRunProject(args: Record<string, unknown>, ctx: Tool
 // ─── run_tests 加固(D6, 2026-11-12 反馈批次)──────────────────────────────────
 // 反馈背景:① 2026-11-12 单进程全量跑 GUT 22.5GB 内存死机——大测试集需分片降峰值;
 // ② 2026-09-19 GODOT_TEST_MODE 被 spawn 边界剥掉,游戏测试代码无从区分测试/生产存档
-//   (直写真实存档的数据风险)——透传修在 buildSafeEnv(godot-finder.ts)。
+//   (直写真实存档的数据风险)——先修透传(2026-11-12),后改为默认注入 1(2026-12-07),都在
+//   buildSafeEnv(godot-finder.ts)。
 
 /** 蛇形(round-robin)分片:文件排序后轮流发牌到 N 片,片间均衡(非连续切块——连续切块
  *  在按名字聚簇的测试集(同模块前缀)下片大小失衡)。导出供测试。 */
@@ -546,6 +547,23 @@ function runGutProcess(
     let settled = false;
     let out = '';
     const MAX_OUTPUT = 500_000;
+    // 2026-12-19 推送后审查修复:此前到 MAX_OUTPUT 后一律丢弃后续输出,而 GUT 的汇总行
+    // (Tests:/Failed:/Totals)在最后——大输出一截计数归零,真实执行被判 no_tests。
+    // 头部照旧封顶,超出部分进定长尾部缓冲(汇总行必在尾部),拼接处插截断标记。
+    const MAX_TAIL = 32_000;
+    let tail = '';
+    const collect = (d: Buffer): void => {
+      const s = d.toString();
+      if (out.length < MAX_OUTPUT) {
+        out += s;
+      } else {
+        // 切点可能落在代理对中间:去掉开头的孤立低代理,免得 raw_output 首字符是乱码
+        tail = (tail + s).slice(-MAX_TAIL).replace(/^[\uDC00-\uDFFF]/, '');
+      }
+    };
+    const collected = (): string => (tail
+      ? out + `\n... [output truncated, middle elided; last ${tail.length} chars kept] ...\n` + tail
+      : out);
     const admit = acquireLease('gut_shard', projectPathFromArgs(args));
     if ('denial' in admit) {
       resolve({ exitCode: null, out: '', timedOut: false, denial: { code: admit.denial.code, message: admit.denial.message } });
@@ -567,8 +585,8 @@ function runGutProcess(
     }
     const unregisterSpawn = () => { if (proc.pid) unregisterSpawnedGodotPid(proc.pid); };
 
-    proc.stdout?.on('data', (d: Buffer) => { if (out.length < MAX_OUTPUT) out += d.toString(); });
-    proc.stderr?.on('data', (d: Buffer) => { if (out.length < MAX_OUTPUT) out += d.toString(); });
+    proc.stdout?.on('data', collect);
+    proc.stderr?.on('data', collect);
 
     const timer = setTimeout(() => {
       if (!settled && !proc.killed) {
@@ -576,7 +594,7 @@ function runGutProcess(
         forceKillTree(proc);
         unregisterSpawn();  // P1-1: timeout 强杀后注销(exit 事件可能不触发)
         releaseLease(leaseId);   // Task 4: 强杀后 close 可能不来,显式归还租约
-        resolve({ exitCode: null, out, timedOut: true });
+        resolve({ exitCode: null, out: collected(), timedOut: true });
       }
     }, timeoutSecs * 1000);
 
@@ -589,7 +607,7 @@ function runGutProcess(
       // 内存治理 Task 5:看门狗杀归因——命中则随返回值上抛(单片消费方报
       // MEM_BUDGET_EXCEEDED,分片消费方片级标注);未命中原样返回(回归锚)。
       const memKill = proc.pid ? wasMemKilled(proc.pid) : null;
-      resolve({ exitCode: code, out, timedOut: false, ...(memKill ? { memKill } : {}) });
+      resolve({ exitCode: code, out: collected(), timedOut: false, ...(memKill ? { memKill } : {}) });
     });
 
     proc.on('error', (err) => {
@@ -598,7 +616,7 @@ function runGutProcess(
       settled = true;
       unregisterSpawn();
       releaseLease(leaseId);
-      resolve({ exitCode: null, out, timedOut: false, spawnError: err.message });
+      resolve({ exitCode: null, out: collected(), timedOut: false, spawnError: err.message });
     });
   });
 }

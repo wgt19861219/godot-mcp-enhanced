@@ -88,6 +88,47 @@ describe.skipIf(!hasGodot)('审查 I-F e2e: batch 失败注入/remove 落盘/par
     }
   }, 120_000);
 
+  it('remove_node:经 ".." 解析到根节点的写法同样被根守卫拒绝(exit 1、场景文件不变)', () => {
+    const proj = makeProject('remove-dotdot');
+    try {
+      const add = runOps(proj, 'add_node', { scene_path: 'res://scenes/main.tscn', node_type: 'Control', node_name: 'UI', parent_node_path: 'Main' });
+      expect(add.status, `add UI(stderr:${add.stderr})`).toBe(0);
+      const before = readFileSync(join(proj, 'scenes', 'main.tscn'), 'utf-8');
+      expect(before).toContain('UI');
+      // 2026-12-19 推送后审查修复:根守卫原是路径字面比较,下面几种写法都解析到根节点,
+      // get_parent() 为 null,在 parent.remove_child 处 GDScript 运行时报错后函数中止——
+      // 修复前实测退出码是 0(静默失败的形态),只留一段回溯
+      for (const nodePath of ['UI/..', './UI/..', '/root/Main/UI/..']) {
+        const r = runOps(proj, 'remove_node', { scene_path: 'res://scenes/main.tscn', node_path: nodePath });
+        expect(r.status, `node_path=${nodePath} 应被根守卫拒绝(stdout:${r.stdout} stderr:${r.stderr})`).toBe(1);
+        expect(r.stderr, `node_path=${nodePath}`).toMatch(/Cannot remove root node/);
+        expect(r.stderr, `node_path=${nodePath} 不应落到运行时报错`).not.toMatch(/GDScript backtrace/);
+      }
+      expect(readFileSync(join(proj, 'scenes', 'main.tscn'), 'utf-8'), '场景文件不变').toBe(before);
+    } finally {
+      rmSync(proj, { recursive: true, force: true });
+    }
+  }, 120_000);
+
+  it('remove_node:兼容历史规则写法的 "父名#子名" 路径同样落盘删除;回退也查不到则按未找到退出', () => {
+    const proj = makeProject('remove-hash');
+    try {
+      const add = runOps(proj, 'add_node', { scene_path: 'res://scenes/main.tscn', node_type: 'Node2D', node_name: 'Child', parent_node_path: 'Main' });
+      expect(add.status, `add Child(stderr:${add.stderr})`).toBe(0);
+      // 2026-11-25 反馈:历史规则文档曾写过 "父名#子名";直查失败后按 "/" 回退再查一次
+      const rm = runOps(proj, 'remove_node', { scene_path: 'res://scenes/main.tscn', node_path: 'Main#Child' });
+      expect(rm.status, `remove via "#" stderr:${rm.stderr}`).toBe(0);
+      const scene = readFileSync(join(proj, 'scenes', 'main.tscn'), 'utf-8');
+      expect(scene, '"#" 写法解析到子节点并落盘删除').not.toContain('Child');
+      expect(scene, '场景根保留').toContain('Main');
+      const miss = runOps(proj, 'remove_node', { scene_path: 'res://scenes/main.tscn', node_path: 'Main#Nope' });
+      expect(miss.status).toBe(1);
+      expect(miss.stderr).toContain('Node not found');
+    } finally {
+      rmSync(proj, { recursive: true, force: true });
+    }
+  }, 120_000);
+
   it('add_node parent 剥离链统一(M-3): "/root/<根名>" 指根自身、"<根名>/Child" 剥前缀', () => {
     const proj = makeProject('parent');
     try {

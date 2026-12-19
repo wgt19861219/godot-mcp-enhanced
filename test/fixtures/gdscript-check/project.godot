@@ -28,6 +28,3 @@ enabled=PackedStringArray("res://addons/godot_mcp_server/plugin.cfg")
 
 renderer/rendering_method="gl_compatibility"
 renderer/rendering_method.mobile="gl_compatibility"
-
-[autoload]
-MCPBridge="*res://mcp_bridge.gd"

@@ -84,6 +84,21 @@ static func validate_save_path(save_path: String) -> Dictionary:
 	if CommandHelpers.has_path_traversal(save_path):
 		return {"error": {"code": -32004, "message": "INVALID_PATH: save path must not contain '..'"}}
 	var localized: String = save_path if save_path.begins_with("res://") else ProjectSettings.localize_path(save_path)
+	if not localized.begins_with("res://") and OS.get_name() == "Windows":
+		# 2026-12-19 推送后审查修复:Windows 文件系统大小写不敏感,localize_path 却按字面比较——
+		# 盘符或目录大小写不同的项目内绝对路径会被误拒(实测 d:/ 与 D:/ 互不相认)。按不区分
+		# 大小写比对项目根前缀,命中则归一成 res://(.. 由上方与归一后的两次检查拒绝)。只在
+		# Windows 放开:macOS 存在区分大小写的卷,放开会让守卫失真。
+		# (独立审查:不能假定各版本 globalize_path 都带尾部斜杠——不带时归一结果会多一个斜杠,
+		# 前缀比对也会失去路径边界;补成恰好一个,前缀边界由此保证)
+		var root: String = ProjectSettings.globalize_path("res://").replace("\\", "/").rstrip("/") + "/"
+		var candidate: String = save_path.replace("\\", "/")
+		# 归一后再查一次 ..:has_path_traversal 只认正斜杠形式,"proj\\..\\x" 这类写法在
+		# 归一之后才显形;不复查会拼出带 .. 的 res:// 路径(独立审查发现的既有缺口,这里堵住)
+		if CommandHelpers.has_path_traversal(candidate):
+			return {"error": {"code": -32004, "message": "INVALID_PATH: save path must not contain '..'"}}
+		if candidate.to_lower().begins_with(root.to_lower()):
+			localized = "res://" + candidate.substr(root.length())
 	if not localized.begins_with("res://"):
 		return {"error": {"code": -32004, "message": "INVALID_PATH: save path must be inside the project"}}
 	return {"path": localized}

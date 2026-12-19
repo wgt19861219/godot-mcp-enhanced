@@ -43,6 +43,10 @@ export default defineConfig({
             'test/e2e-phase1-discovery.test.ts',
             'test/e2e-resilience-editor.test.ts',
             'test/e2e-testing-undo-manager.test.ts',
+            // 2026-12-19 推送后审查修复:save_scene 路径守卫 suite 同属自 spawn e2e(共用
+            // real-project/9090/mcp_editor.key),此前不在任何池清单里,E2E_EDITOR=1 时留在
+            // 并行池与串行池六件套互踩
+            'test/e2e-testing-save-scene-path-guard.test.ts',
           ],
         },
       },
@@ -67,6 +71,7 @@ export default defineConfig({
             'test/e2e-phase1-discovery.test.ts',
             'test/e2e-resilience-editor.test.ts',
             'test/e2e-testing-undo-manager.test.ts',
+            'test/e2e-testing-save-scene-path-guard.test.ts',  // 同上(镜像收录)
           ],
         },
       },

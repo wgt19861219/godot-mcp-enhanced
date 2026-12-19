@@ -206,6 +206,33 @@ describe('doctor', () => {
     logSpy.mockRestore(); exitSpy.mockRestore();
   });
 
+  // 2026-12-19 推送后审查(测试缺口):版本判定的边界值——下界 4.5、下界之外 4.4、跨大版本 5.x、
+  // 解析不出主次版本号的串。后三种走「不支持」分支并 exit 1,不是「未验证兼容」的警告。
+  it('version boundaries: 4.5 → ✓; 4.4 / 5.x / 畸形版本串 → ✗ and exits 1', async () => {
+    const { runDoctor } = await import('../../src/cli/doctor.js');
+    const { detectGodotVersion } = await import('../../src/core/godot-finder.js');
+    const run = async (ver: string) => {
+      vi.mocked(detectGodotVersion).mockResolvedValueOnce(ver);
+      const logSpy = vi.spyOn(console, 'log').mockImplementation(() => {});
+      const exitSpy = vi.spyOn(process, 'exit').mockImplementation((() => { throw new Error('exit'); }) as never);
+      try {
+        let exited = false;
+        await runDoctor([]).catch(() => { exited = true; });
+        return { output: logSpy.mock.calls.map(c => c.join(' ')).join('\n'), exited };
+      } finally {
+        logSpy.mockRestore(); exitSpy.mockRestore();
+      }
+    };
+    const lower = await run('4.5.stable.official');
+    expect(lower.output).toContain('✓ Godot version 4.5.stable.official (supported 4.5–4.8)');
+    expect(lower.exited, '下界 4.5 属于支持范围,不应 exit').toBe(false);
+    for (const ver of ['4.4.1.stable', '5.0.stable.official', 'not-a-version']) {
+      const r = await run(ver);
+      expect(r.output, ver).toContain(`✗ Godot version ${ver} unsupported (requires 4.5–4.8)`);
+      expect(r.exited, ver).toBe(true);
+    }
+  });
+
   it('skips version check gracefully when detectGodotVersion throws', async () => {
     const { runDoctor } = await import('../../src/cli/doctor.js');
     const { detectGodotVersion } = await import('../../src/core/godot-finder.js');

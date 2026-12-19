@@ -193,13 +193,21 @@ export async function projectReplace(args: Record<string, unknown>): Promise<Too
         try { if (existsSync(bak)) unlinkSync(bak); } catch { /* best effort */ }
       }
       const restoredCount = renamedCount.value - rollbackFailed.length;
+      // 清单上限 200,超出部分写明备份命名规则(2026-12-19 推送后审查修复:原上限 20,而
+      // 建议是「把列出的备份逐个拷回」——第 21 个之后没列出,用户无从定位哪些文件被替换)
+      const listed = rollbackFailed.slice(0, 200);
+      const unlisted = rollbackFailed.length - listed.length;
       const rollbackNote = rollbackFailed.length === 0
         ? (renamedCount.value > 0
           ? ` Rolled back ${renamedCount.value} file(s); all originals restored.`
           : ' No target file was replaced.')
         : ` Rolled back ${restoredCount} file(s); ${rollbackFailed.length} file(s) could NOT be restored (each target now holds the replaced content; the original is kept at the backup path shown):\n`
-          + rollbackFailed.slice(0, 20).map(f => `  ${relOf(f.target)} -> ${relOf(f.backup)}`).join('\n')
-          + (rollbackFailed.length > 20 ? `\n  ... and ${rollbackFailed.length - 20} more` : '');
+          + listed.map(f => `  ${relOf(f.target)} -> ${relOf(f.backup)}`).join('\n')
+          + (unlisted > 0
+            ? `\n  ... and ${unlisted} more, not listed here; each has its original kept the same way - `
+              + '<target>.rollback-failed.bak (or .rollback-failed.<n>.bak when that name was taken), '
+              + 'or still <target>.bak if that rename failed'
+            : '');
       const suggestion = rollbackFailed.length === 0 ? undefined
         : 'Copy each listed backup over its target to restore the original before doing anything else to that file, then rerun project_replace if still needed.'
           + (keepInPlace.size > 0

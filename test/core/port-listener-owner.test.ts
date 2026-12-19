@@ -3,9 +3,12 @@
 // 真实环境冒烟默认跳过,设 GODOT_MCP_E2E_PEER_OWNER=1 才跑(见文件末尾)。
 import { describe, it, expect, vi, afterEach } from 'vitest';
 import { createServer, type AddressInfo } from 'node:net';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import {
   probeListenerOwner,
   probePosix,
+  execCommand,
   buildWindowsProbeArgs,
   parseWindowsVerdict,
   parsePidList,
@@ -281,6 +284,24 @@ describe('probePosix(注入 /proc/net 与命令执行)', () => {
     expect(await probePosix(9090, undefined, async () => ok(LSOF_SELF_LOOPBACK), { useSs: false, readUid: async () => 1000 })).toBe('unknown');
     expect(await probePosix(9090, 1000, async () => ok('LISTEN 0 128 127.0.0.1:9090 0.0.0.0:* users:(("a",pid=4242,fd=3))\n'), { useSs: true, readUid: async () => null })).toBe('unknown');
   });
+});
+
+// 默认命令通道(2026-12-19 推送后审查补测):probeListenerOwner 不注入 runner 时走的就是它,
+// 此前只有默认跳过的真实环境冒烟会经过。用 Node 自身当无害命令,不起 PowerShell / lsof / ss。
+describe('execCommand(默认命令通道:真起子进程,不注入)', () => {
+  it('成功 → ok=true 带 stdout;非零退出 / 可执行文件不存在 → ok=false;一律不抛错', async () => {
+    const good = await execCommand(process.execPath, ['-e', 'process.stdout.write("self\\n")'], 10_000);
+    expect(good).toEqual({ ok: true, stdout: 'self\n' });
+    const nonZero = await execCommand(process.execPath, ['-e', 'process.exit(3)'], 10_000);
+    expect(nonZero.ok).toBe(false);
+    const missing = await execCommand(join(tmpdir(), 'no-such-probe-binary', 'missing.exe'), [], 10_000);
+    expect(missing).toEqual({ ok: false, stdout: '' });
+  }, 30_000);
+
+  it('超时 → ok=false(子进程被终止,回调拿到错误)', async () => {
+    const r = await execCommand(process.execPath, ['-e', 'setTimeout(() => {}, 10_000)'], 300);
+    expect(r.ok).toBe(false);
+  }, 30_000);
 });
 
 // 真实环境冒烟(默认跳过):对本机真实监听跑一次生产实现(真起 PowerShell / lsof / ss)。

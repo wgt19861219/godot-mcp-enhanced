@@ -558,6 +558,33 @@ describe('runtime handleTool — run_tests', () => {
     }
   });
 
+  it('输出超过收集上限时汇总行仍可解析:越过上限后才出现的汇总不再被判 no_tests(2026-12-19 推送后审查修复)', async () => {
+    const run = async (tailText, exitCode) => {
+      const proc = mockProc();
+      setupSpawnMock(proc);
+      const rp = handleTool('runtime', {
+        action: 'run_tests',
+        project_path: '/fake/project',
+      }, createMockCtx());
+      process.nextTick(() => {
+        // 第一块越过 500K 收集上限;汇总行在后续块里(大测试集的真实形态:汇总总在最后)
+        proc.stdout.emit('data', Buffer.from(`${'Running test...\n'.repeat(40_000)}\n`));
+        proc.stdout.emit('data', Buffer.from(tailText));
+        proc.emit('close', exitCode);
+      });
+      return JSON.parse((await rp).content[0].text);
+    };
+    const passed = await run('Totals\n------\nTests                 12\n', 0);
+    expect(passed.exit_code).toBe(0);
+    expect(passed.tests_run).toBe(12);
+    expect(passed.tests_failed).toBe(0);
+    expect(passed.verdict).toBe('passed');
+    const failed = await run('Tests: 12\nFailed: 2\n', 1);
+    expect(failed.tests_run).toBe(12);
+    expect(failed.tests_failed).toBe(2);
+    expect(failed.verdict).toBe('failed');
+  });
+
   it('GUT 9.7 格式带 ANSI 色码也能解析(输出实含 \\x1b[33m 等)', async () => {
     const proc = mockProc();
     setupSpawnMock(proc);

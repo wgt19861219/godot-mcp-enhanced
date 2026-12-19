@@ -9,8 +9,8 @@
  * 复用 e2e-p1-p5.test.ts 的 skipIf 无 GODOT_PATH 模式（防 CI 假绿）。
  */
 import { describe, it, expect, beforeAll } from 'vitest';
-import { existsSync } from 'node:fs';
-import { resolve, dirname } from 'node:path';
+import { existsSync, readFileSync } from 'node:fs';
+import { resolve, dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { executeGdscript } from '../src/gdscript-executor.js';
 import { syncCheckProjectFixture } from '../src/scoring/check-gdscript.js';
@@ -267,6 +267,86 @@ describe.skipIf(!hasGodot)('mcp_bridge 参数守卫行为测试(H-1/H-2 毒参�
     expect(values.num_badstr).toBe('7.5');
     expect(values.num_str).toBe('3.5');
   });
+});
+
+// ─── gdscript-check 夹具入库基线(2026-12-19 推送后审查修复) ────────────────────
+// 夹具 project.godot 曾被误提交进一段 MCPBridge autoload(2026-10-26 手工审计跑 qa 自动装桥
+// 留下的运行时产物),而它指向的根目录 mcp_bridge.gd 被 .gitignore——全新克隆 / worktree 里
+// 执行器跑在这个夹具上时,repairOrphanedBridgeAutoload 把 autoload 行当孤儿摘掉,改写了入库
+// 文件;主检出里留着一份旧副本则不摘,但加载的是过期桥脚本。基线应为「无 autoload」。
+describe('gdscript-check 夹具入库基线无 MCPBridge autoload', () => {
+  const configPath = join(CHECK_PROJECT, 'project.godot');
+
+  it('入库的 project.godot 不含 MCPBridge autoload 行(否则产品代码的孤儿修复会改写它)', () => {
+    const config = readFileSync(configPath, 'utf8');
+    expect(config).not.toMatch(/^MCPBridge=/m);
+    expect(config).not.toMatch(/\[autoload\]/);
+  });
+
+  it.runIf(hasGodot)('执行器在夹具上跑过之后,project.godot 逐字节不变', async () => {
+    const before = readFileSync(configPath, 'utf8');
+    const result = await executeGdscript({
+      godotPath: GODOT_PATH,
+      projectPath: CHECK_PROJECT,
+      timeout: 30,
+      code: '_mcp_done()',
+    });
+    expect(result.run_success, 'raw:' + result.raw_output).toBe(true);
+    expect(readFileSync(configPath, 'utf8')).toBe(before);
+  });
+});
+
+// ─── save_scene 显式路径守卫(2026-12-19 推送后审查:存疑项实测为真后修复) ────────
+// ProjectSettings.localize_path 按字面比较,Windows 上盘符或目录大小写不同的项目内绝对路径
+// 曾被误拒(实测 d:/ 与 D:/ 互不相认)。修复后仅 Windows 回落到按不区分大小写比对项目根前缀。
+describe.skipIf(!hasGodot)('save_scene 路径守卫 validate_save_path', () => {
+  const run = async () => executeGdscript({
+    godotPath: GODOT_PATH,
+    projectPath: CHECK_PROJECT,
+    timeout: 30,
+    code: [
+      'var guard = load("res://addons/godot_mcp_server/commands/scene_commands.gd")',
+      'var root: String = ProjectSettings.globalize_path("res://")',
+      'var outside: String = OS.get_environment("SystemRoot") + "/outside.tscn" if OS.get_name() == "Windows" else "/etc/outside.tscn"',
+      'var r: Dictionary = guard.validate_save_path(root.to_upper() + "scenes/new.tscn")',
+      '_mcp_output("upper", "error" if r.has("error") else str(r.get("path", "")))',
+      'r = guard.validate_save_path(root.to_lower() + "scenes/new.tscn")',
+      '_mcp_output("lower", "error" if r.has("error") else str(r.get("path", "")))',
+      'r = guard.validate_save_path(root.substr(0, 1).to_lower() + root.substr(1) + "scenes/new.tscn")',
+      '_mcp_output("drive_lower", "error" if r.has("error") else str(r.get("path", "")))',
+      'r = guard.validate_save_path(outside)',
+      '_mcp_output("outside", "error" if r.has("error") else str(r.get("path", "")))',
+      'r = guard.validate_save_path(root + "a/../scenes/new.tscn")',
+      '_mcp_output("dotdot", "error" if r.has("error") else str(r.get("path", "")))',
+      'r = guard.validate_save_path(root.substr(0, root.length() - 1) + "\\\\..\\\\outside.tscn")',
+      '_mcp_output("backslash_dotdot", "error" if r.has("error") else str(r.get("path", "")))',
+      '_mcp_done()',
+    ].join('\n'),
+  });
+
+  it.runIf(process.platform === 'win32')('Windows:大小写不同的项目内绝对路径放行并归一成 res://', async () => {
+    const result = await run();
+    expect(result.run_success, 'raw:' + result.raw_output).toBe(true);
+    expect(out(result, 'upper'), '全大写').toBe('res://scenes/new.tscn');
+    expect(out(result, 'lower'), '全小写').toBe('res://scenes/new.tscn');
+    expect(out(result, 'drive_lower'), '仅盘符小写').toBe('res://scenes/new.tscn');
+  }, 60_000);
+
+  // 本条在 Linux CI 上执行:大小写不同的路径在区分大小写的文件系统上是另一个路径,守卫不得放宽
+  it.runIf(process.platform !== 'win32')('非 Windows:大小写不同的路径仍然拒(守卫只在 Windows 回落)', async () => {
+    const result = await run();
+    expect(result.run_success, 'raw:' + result.raw_output).toBe(true);
+    expect(out(result, 'upper'), '全大写的项目根不是本项目').toBe('error');
+  }, 60_000);
+
+  it('项目外路径与含 .. 的路径 → 拒(各平台一致)', async () => {
+    const result = await run();
+    expect(result.run_success, 'raw:' + result.raw_output).toBe(true);
+    expect(out(result, 'outside')).toBe('error');
+    expect(out(result, 'dotdot')).toBe('error');
+    // 反斜杠形式的 .. 不被 has_path_traversal 识别,归一成正斜杠后才显形——回落分支必须复查
+    expect(out(result, 'backslash_dotdot'), '反斜杠形式的 ..').toBe('error');
+  }, 60_000);
 });
 
 // ─── Fix round 1(2026-09-17 H-1 第三副本): editor command_helpers Array 分量守卫 ──

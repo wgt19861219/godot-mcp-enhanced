@@ -10,14 +10,14 @@
 #   3. 设 E2E_EDITOR=1 启用 e2e-resilience-editor.test.ts
 #   4. testing 工具的 test_run 经 editor 路由跑 test_undo_manager.gd
 #
-# 触发：weekly（每周日 00:00 UTC）+ manual（workflow_dispatch）。
+# 触发：daily（每日 00:00 UTC；2026-08-11 C5 由 weekly 改）+ manual（workflow_dispatch）。
 # 不阻塞 PR/push——editor 韧性回归通过此 workflow 报警，不在主 CI 拦截。
 #
 # 失败处理：workflow 失败时 GitHub Actions 自动邮件通知 last committer。
 # 详见：
 #   - D:\workspace\Obsidian\GodotMCP\开发日志\2026-08-06 审查测试覆盖缺口与可信度.md（finding 测试-P1-1）
 #   - D:\workspace\Obsidian\GodotMCP\开发日志\2026-08-06 审查 addons GDScript（v0.24.1 后）.md（P1-5 undo_manager）
-name: Editor E2E (weekly + manual)
+name: Editor E2E (daily + manual)
 
 on:
   schedule:
@@ -92,7 +92,7 @@ jobs:
 
       # 跑 asset 工具真 editor 端到端（create/path/batch/undo/save + 11 shape）
       # 2026-08-10 项目待办 :177：e2e-asset-tools.test.ts 已从「手工启动 editor 模式」
-      # 重写为自 spawn harness（仿 e2e-testing-undo-manager），weekly 可直接 xvfb-run 跑。
+      # 重写为自 spawn harness（仿 e2e-testing-undo-manager），本 workflow 可直接 xvfb-run 跑。
       - name: E2E asset tools (create/path/batch/undo/save + 11 shapes via editor)
         run: xvfb-run -a -s '-screen 0 1920x1080x24' npx vitest run test/e2e-asset-tools.test.ts --reporter=json --outputFile=coverage/editor-e2e-asset.json
         env:
@@ -115,6 +115,15 @@ jobs:
       # P1-1 (2026-08-11 审查): e2e-phase1-discovery 加进 weekly(消除死代码,原任何 CI 都不执行)
       - name: E2E phase1 discovery (三级 discovery + dynamic 工具集成)
         run: xvfb-run -a -s '-screen 0 1920x1080x24' npx vitest run test/e2e-phase1-discovery.test.ts --reporter=json --outputFile=coverage/editor-e2e-phase1.json
+        env:
+          GODOT_PATH: ${{ env.GODOT_PATH }}
+          E2E_EDITOR: '1'
+
+      # 2026-12-19 推送后审查修复: save_scene 显式路径守卫 suite(2026-12-01 符号链接修复任务 3,
+      # scene_commands.gd validate_save_path 的 6 个纯函数测试)。此前没有任何管线点名本文件,
+      # 用例从不运行。套件不依赖活动场景,无 skip 分支:error 即失败。
+      - name: E2E testing tool (save_scene_path_guard GDScript suite via editor)
+        run: xvfb-run -a -s '-screen 0 1920x1080x24' npx vitest run test/e2e-testing-save-scene-path-guard.test.ts --reporter=json --outputFile=coverage/editor-e2e-save-guard.json
         env:
           GODOT_PATH: ${{ env.GODOT_PATH }}
           E2E_EDITOR: '1'
@@ -155,16 +164,16 @@ jobs:
           path: coverage/editor-e2e-*.json
           if-no-files-found: warn
 
-      # P2-G: weekly 核心韧性测试（SIGKILL 重连 + 并发 undo）失败时自动创建 issue，
-      # 防 weekly 失败仅 GitHub 默认邮件被忽略。去重：查同标题 open issue，有则 comment 不新建。
+      # P2-G: 每日核心韧性测试（SIGKILL 重连 + 并发 undo）失败时自动创建 issue，
+      # 防每日跑失败仅 GitHub 默认邮件被忽略。去重：查同标签 open issue，有则 comment 不新建。
       - name: Create issue on failure
         if: failure()
         uses: actions/github-script@f28e40c7f34bde8b3046d885e986cb6290c5673b # v7  # L-28: SHA 固定(tag 重指不可变)
         with:
           github-token: ${{ secrets.GITHUB_TOKEN }}
           script: |
-            const title = '[editor-e2e] Weekly GUI editor E2E failed';
-            // 查是否已有同标题 open issue（去重，防每周堆积）
+            const title = '[editor-e2e] Daily GUI editor E2E failed';
+            // 查是否已有同标签 open issue（去重，防每日堆积）
             const { data: issues } = await github.rest.issues.listForRepo({
               owner: context.repo.owner,
               repo: context.repo.repo,
@@ -173,7 +182,7 @@ jobs:
               per_page: 1,
             });
             const body = [
-              '## Editor E2E Weekly 失败',
+              '## Editor E2E Daily 失败',
               '',
               `**触发时间**: ${context.payload.head_commit?.timestamp || 'unknown'}`,
               `**Run**: ${context.serverUrl}/${context.repo.owner}/${context.repo.repo}/actions/runs/${context.runId}`,

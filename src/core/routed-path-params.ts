@@ -12,6 +12,8 @@
 //
 // 判法(方案 2.3):res:// 去前缀后走 resolveWithinRoot(真实路径解析,链接指外必拒);
 // 其他协议前缀(user:// 等)拒;非协议字符串按绝对/相对路径走 resolveWithinRoot。
+// 两类字符串不是本地文件位置,遍历时不取候选(2026-12-19 推送后审查修复):网络地址
+// (http/https/ws/wss),以及保守扫描里键名含 node 的 Godot 绝对节点路径 /root/…。
 // 拒绝说明不回显路径原值(入口既有防泄漏约定),只写参数名(含嵌套位置)与原因。
 
 import { isAbsolute } from 'node:path';
@@ -34,6 +36,35 @@ export interface PathParamViolation {
 
 /** 协议前缀:res:// user:// 等任意 scheme:// 开头(方案 2.3 第 2 条)。 */
 const SCHEME_RE = /^[a-zA-Z][a-zA-Z0-9+.-]*:\/\//;
+
+/** 网络地址的协议名白名单。resource-values 与保守扫描取的是任意字符串,Label 文本、
+ *  链接、元数据以网址开头并不表示要读写本地文件;此前一律按 unsupported-scheme 拒
+ *  (把 Label 文本设成 https://… 即 PATH_NOT_ALLOWED)。用白名单而非黑名单:file://、
+ *  user:// 与未登记的协议照旧拒。声明为 path 模式的键不走这里,传网址仍然拒。 */
+const NETWORK_SCHEMES: ReadonlySet<string> = new Set(['http', 'https', 'ws', 'wss']);
+
+/** 网络地址(协议名不分大小写)→ 不是本地路径。 */
+function isNetworkUrl(text: string): boolean {
+  const m = /^[a-zA-Z][a-zA-Z0-9+.-]*(?=:\/\/)/.exec(text);
+  return m !== null && NETWORK_SCHEMES.has(m[0].toLowerCase());
+}
+
+/** Godot 绝对节点路径的形状:/root/ 加若干段合法节点名(节点名不含 . : @ / " %)。
+ *  保守扫描按 isAbsolute 把它当项目外文件路径拒,Windows 与 POSIX 都一样。
+ *  只对键名含 node 的参数豁免:未登记工具的 path / file / source 这类键仍按文件路径查,
+ *  /root/.ssh/id_rsa 这种带点段的也不是节点路径。 */
+const GODOT_ABS_NODE_PATH_RE = /^\/root\/[^.:%@"\\/]+(?:\/[^.:%@"\\]+)*$/;
+/** 键名匹配有意放宽为子串匹配:插件里所有含 node 的参数都是节点路径、名称或类型
+ *  (2026-12-19 独立审查逐一核对过)。将来若新增含 node 的文件路径参数,须同步收紧。 */
+const NODE_PATH_KEY_RE = /node/i;
+
+/** 保守扫描的取候选规则:协议前缀字符串或绝对路径字符串才算,网络地址与节点路径
+ *  键下的 Godot 绝对节点路径除外。 */
+function isForwardCandidate(key: string, text: string): boolean {
+  if (!SCHEME_RE.test(text) && !isAbsolute(text)) return false;
+  if (isNetworkUrl(text)) return false;
+  return !(NODE_PATH_KEY_RE.test(key) && GODOT_ABS_NODE_PATH_RE.test(text));
+}
 
 /** 保守扫描固定跳过的键(方案 2.3 第 6 条):project_path 是根不是候选,godot_path 是
  *  二进制覆盖,action 是分派键(正常文本里可能出现 "res://" 字样,不该被当路径判)。 */
@@ -82,10 +113,11 @@ function* pathModeCandidates(value: unknown, topKey: string): Generator<Candidat
   }
 }
 
-/** resource-values 模式:递归遍历对象与数组(任意深度),只取协议前缀开头的字符串。 */
+/** resource-values 模式:递归遍历对象与数组(任意深度),只取协议前缀开头的字符串
+ *  (网络地址不是资源路径,不取)。 */
 function* resourceValueCandidates(value: unknown, keyPath: string): Generator<Candidate> {
   if (typeof value === 'string') {
-    if (SCHEME_RE.test(value)) yield { key: keyPath, text: value };
+    if (SCHEME_RE.test(value) && !isNetworkUrl(value)) yield { key: keyPath, text: value };
     return;
   }
   if (Array.isArray(value)) {
@@ -121,12 +153,12 @@ function* escapingScan(
     if (isRoot && skipKeys.has(k)) continue;
     const childPath = keyPath ? `${keyPath}.${k}` : k;
     if (typeof v === 'string') {
-      if (SCHEME_RE.test(v) || isAbsolute(v)) yield { key: childPath, text: v };
+      if (isForwardCandidate(k, v)) yield { key: childPath, text: v };
     } else if (Array.isArray(v)) {
       for (let i = 0; i < v.length; i++) {
         const item = v[i];
         if (typeof item === 'string') {
-          if (SCHEME_RE.test(item) || isAbsolute(item)) yield { key: `${childPath}[${i}]`, text: item };
+          if (isForwardCandidate(k, item)) yield { key: `${childPath}[${i}]`, text: item };
         } else {
           yield* escapingScan(item, `${childPath}[${i}]`, skipKeys, false);
         }

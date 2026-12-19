@@ -5,14 +5,15 @@ import { existsSync } from 'node:fs';
 import { handleTool } from '../src/tools/runtime.js';
 import type { ToolContext } from '../src/types.js';
 
-// D6 (2026-11-12 反馈批次) 真机锚定: run_tests 分片模式 + GODOT_TEST_MODE 透传。
+// D6 (2026-11-12 反馈批次) 真机锚定: run_tests 分片模式 + GODOT_TEST_MODE 注入。
 // -gconfig 选片语义依据(GUT 9.7.1 源码 gut_cli.gd GutCliOptionResolver cmd>config>base):
 // 显式 -gconfig=<tmp> 时项目 .gutconfig.json 完全不加载(替换语义);tests 完整路径列表
 // 经 gut.add_script 逐个加载是选片通道。本套用 fixture test/fixtures/gut-shard-e2e
 // (GUT 9.7.1 addon 拷自 CardGame2)验证:
 //   1. shards=2 蛇形分片真机执行,total=各片之和,delta(test_legacy,仅在项目 .gutconfig.json
 //      的 dirs 里)永不执行——替换语义防 dirs 附加合并(反馈坑③)的运行时证据
-//   2. GODOT_TEST_MODE 透传非注入(shell 设了 ENVMARK:1,未设 ENVMARK: 空)
+//   2. GODOT_TEST_MODE 默认注入(未设 ENVMARK:1,显式 0 ENVMARK: 空,自定义值原样透传;
+//      2026-12-07 起由透传改为默认注入,防测试直写真实存档)
 //   3. shards=1 单进程 -gdir 路径 + GUT 9.7 Totals 无冒号格式解析真机锚定
 // 改 runGutProcess/runShardedTests/gutCountMatches/buildSafeEnv 后本套必红(GODOT_PATH 门控)。
 
@@ -47,7 +48,7 @@ function ensureFixtureImported(): void {
   }
 }
 
-describe.skipIf(!hasGodot)('D6 e2e: run_tests 分片 + GODOT_TEST_MODE 透传(GUT 9.7.1 + ' + (hasGodot ? 'real Godot' : 'GODOT_PATH unset') + ')', () => {
+describe.skipIf(!hasGodot)('D6 e2e: run_tests 分片 + GODOT_TEST_MODE 注入(GUT 9.7.1 + ' + (hasGodot ? 'real Godot' : 'GODOT_PATH unset') + ')', () => {
   beforeAll(() => {
     if (hasGodot) ensureFixtureImported();
   }, 180_000);

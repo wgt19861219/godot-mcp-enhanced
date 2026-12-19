@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import { isolatePathEnv, asUnrestrictedPath } from '../helpers/path-isolation.js';
 import { _resetProjectPathCache } from '../../src/core/path-utils.js';
 import {
-  findPathParamViolation, findEscapingPathString, validateRoutedPathParams,
+  findPathParamViolation, findEscapingPathString, validateRoutedPathParams, validateEditorForwardArgs,
 } from '../../src/core/routed-path-params.js';
 
 let root: string;
@@ -151,5 +151,63 @@ describe('validateRoutedPathParams', () => {
     } finally {
       restoreUnrestricted();
     }
+  });
+});
+
+// 2026-12-19 推送后审查修复:网络地址与 Godot 绝对节点路径不是本地文件位置。
+// 每条用例都带一个「同位置的违规值仍被拒」的对照,证明遍历器还在取候选。
+describe('网络地址与绝对节点路径(2026-12-19 推送后审查修复)', () => {
+  const NONE = new Set<string>();
+  const textOf = (r: NonNullable<ReturnType<typeof validateRoutedPathParams>>) => (r.content[0] as { text: string }).text;
+  it('resource-values 模式:http/https/ws/wss 开头的值不作候选(协议名不分大小写,任意深度)', () => {
+    expect(findPathParamViolation(RES, { props: { text: 'https://godotengine.org' } }, proj)).toBeNull();
+    expect(findPathParamViolation(RES, { props: [{ u: 'HTTP://example.com' }, { v: 'wss://example.com/s' }] }, proj)).toBeNull();
+    expect(findPathParamViolation(RES, { props: 'https://godotengine.org' }, proj)).toBeNull();
+    expect(findPathParamViolation(RES, { props: { text: 'user://save.dat' } }, proj))
+      .toEqual({ key: 'props.text', reason: 'unsupported-scheme' });
+  });
+  it('放行网址后:file:// 与未登记的协议照旧拒,同一对象里的 res:// 仍被查', () => {
+    expect(findPathParamViolation(RES, { props: { text: 'file:///C:/x.txt' } }, proj))
+      .toEqual({ key: 'props.text', reason: 'unsupported-scheme' });
+    expect(findPathParamViolation(RES, { props: { text: 'ftp://host/x.txt' } }, proj))
+      .toEqual({ key: 'props.text', reason: 'unsupported-scheme' });
+    expect(findPathParamViolation(RES, { props: { text: 'https://example.com', font: 'res://link_out/f.ttf' } }, proj))
+      .toEqual({ key: 'props.font', reason: 'outside-project' });
+  });
+  it('path 模式键传网址仍拒(声明为路径的键不放行)', () => {
+    expect(findPathParamViolation(PATH, { p: 'https://example.com/a.tscn' }, proj))
+      .toEqual({ key: 'p', reason: 'unsupported-scheme' });
+  });
+  it('保守扫描:网址不作候选,user:// 仍拒', () => {
+    expect(findEscapingPathString({ properties: { text: 'https://example.com' }, urls: ['https://a.example'] }, proj, NONE)).toBeNull();
+    expect(findEscapingPathString({ font: 'user://f.ttf' }, proj, NONE))
+      .toEqual({ key: 'font', reason: 'unsupported-scheme' });
+  });
+  it('保守扫描:键名含 node 的 /root/… 绝对节点路径不作候选;其他键与带点段的仍按文件路径拒', () => {
+    expect(findEscapingPathString({ node_path: '/root/Player', parent_node: '/root/UI/Panel' }, proj, NONE)).toBeNull();
+    expect(findEscapingPathString({ node_path: '/root/.ssh/id_rsa' }, proj, NONE))
+      .toEqual({ key: 'node_path', reason: 'outside-project' });
+    expect(findEscapingPathString({ path: '/root/Player' }, proj, NONE))
+      .toEqual({ key: 'path', reason: 'outside-project' });
+  });
+  it('入口:把 Label 文本设成网址 → 放行;user:// 仍拒且不回显原值', () => {
+    expect(validateRoutedPathParams('scene', { action: 'set_instance_property', project_path: proj, node_path: 'Label', property: 'text', value: 'https://godotengine.org' })).toBeNull();
+    const r = validateRoutedPathParams('scene', { action: 'edit_node', project_path: proj, properties: { text: 'user://save.dat' } });
+    expect(r?.isError).toBe(true);
+    expect(textOf(r!)).toContain('properties.text');
+    expect(textOf(r!)).not.toContain('save.dat');
+  });
+  it('入口:没有 project_path 而属性值只有网址 → 不算路径候选,放行;换成 user:// 仍拒', () => {
+    expect(validateRoutedPathParams('scene', { action: 'edit_node', properties: { text: 'https://godotengine.org' } })).toBeNull();
+    const r = validateRoutedPathParams('scene', { action: 'edit_node', properties: { text: 'user://save.dat' } });
+    expect(JSON.parse(textOf(r!)).error_code).toBe('PATH_NOT_ALLOWED');
+  });
+  it('未登记的动态工具名(转发前扫描):网址与节点路径放行,file:// 与项目外绝对路径仍拒', () => {
+    expect(validateEditorForwardArgs('probe_unknown_tool', { project_path: proj, properties: { text: 'https://example.com' } })).toBeNull();
+    expect(validateEditorForwardArgs('probe_unknown_tool', { project_path: proj, node_path: '/root/Player' })).toBeNull();
+    const fileUrl = validateEditorForwardArgs('probe_unknown_tool', { project_path: proj, properties: { text: 'file:///C:/x.txt' } });
+    expect(textOf(fileUrl!)).toContain('properties.text');
+    expect(JSON.parse(textOf(fileUrl!)).error_code).toBe('PATH_NOT_ALLOWED');
+    expect(validateEditorForwardArgs('probe_unknown_tool', { project_path: proj, target: join(root, 'outside', 'x') })?.isError).toBe(true);
   });
 });
