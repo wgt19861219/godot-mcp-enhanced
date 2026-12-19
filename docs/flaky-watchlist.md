@@ -82,7 +82,7 @@
 - **核查**：单跑 `npx vitest run test/gdscript-executor-audit-runtime.test.js`；全量复现时用 `grep -E "^ FAIL |AssertionError|^\s+Error:"` 抓现场——只匹配 `timed out` 会把 web-gui 测试的预期日志（`Import warmup timed out after 120000ms`）也带进来
 - **复发记录**：2026-11-26 不限 worker 的全量 1 次
 
-## FLAKY-008 · editor 启动握手在负载下超时，fallback 集成用例的「仍是 editor 模式」断言失败（未修复）
+## FLAKY-008 · fallback 集成用例的「仍是 editor 模式」断言失败（已修复：根因是归属核验探测超时，见 FLAKY-012）
 
 - **首见**：2026-12-17（分支 `chore/agent-instruction-text-phase2-20261217` 的工作区，基点 `e464e203`，不限 worker 的全量；同一工作区其后两轮全量本文件通过，但各中了 FLAKY-005 一次）
 - **位置**：`test/editor-fallback-integration.test.js`，用例「degrades to headless when hm enters reconnecting via REQUEST_TIMEOUT (path B: half-open stall)」（断言在第 177 行）与「degrades to headless after real reconnect exhaustion (path A)」（第 137 行）。同一文件里同形态的两条，两轮各中一条
@@ -93,6 +93,8 @@
 - **核查**：单跑 `npx vitest run test/editor-fallback-integration.test.js`；超时常量 `grep -n "connectTimeout ??\|authTimeout ??" src/core/EditorConnection.ts`；降级回调 `grep -n "onDegrade" src/GodotServer.ts`
 - **复发记录**：2026-12-17 不限 worker 的全量 2 次（path B、path A 各 1 次；两轮其余 542 文件 / 8418 例通过；失败后单跑 3 次均 4 passed）
   - 2026-12-18 1 次：分支 `feat/rollback-report-and-godot-4-8` 的验证技能选测（148 个文件，并发高于 CI 的 2 个 worker；path A 第 137 行，报错与上面相同）。同一天同一工作区用 `--maxWorkers=2` 的全量 6 轮，本文件全部通过；失败后单跑 6 次均 4 passed。当次改动只涉及 `src/tools/script/project-replace.ts` 与它的测试，本文件不读取
+
+- **订正（2026-12-19，已修复）**：上面「疑似机理」不成立。真正的原因是明文降级前的对端归属核验在负载下超过 8 秒上限，认证被拒（`PEER_UNVERIFIED`）后 `server.run()` 直接降级——与 FLAKY-012 是同一根因，经过与证据写在那里。判断依据：失败用例耗时 8.4–8.8 秒，不到握手默认的 10 秒，贴的是探测的 8 秒上限；把探测上限压到 1 毫秒后，本文件 4 个用例全部以同样的 `expected 'headless' to be 'editor'` 失败，位置正是上面记的第 137 / 177 行（另两条在第 213 / 247 行）。修复（归属核验替身）后本文件不再做真实探测。握手本身在负载下超时这一点没有证据，不再单列。
 
 ## FLAKY-009 · Windows 上在系统临时目录建符号链接/目录联接偶发 `EPERM: operation not permitted, symlink`（环境性，未修复）
 
@@ -127,4 +129,27 @@
 - **修复**：commit `e5460622`——describe 级显式给 60 秒（`{ timeout: 60_000 }`，预算与同文件后面 `validate_save_path` 三条用例的相同）；用例自己的执行器预算仍是 30 秒，超了仍然失败。机理顺带坐实：把 `test\fixtures\gdscript-check\.godot` 移走后单跑本文件，首个用例 7069ms、第二个 382ms；缓存建好后再跑，同一个用例 380ms——多出的约 6.7 秒是首次建导入缓存的开销，默认 10 秒只剩不到三成余量。两次都是 18 passed / 1 skipped
 - **同族暴露面（未修）**：同文件另外三个没有自己超时的 describe（「mcp_bridge 参数守卫行为测试(H-1/H-2 毒参数负向)」「gdscript-check 夹具入库基线无 MCPBridge autoload」「CommandHelpers Array 分量守卫(H-1 editor 第三副本收口, fix round 1)」）同样共用默认 10 秒；它们排在本文件后面，运行时导入缓存已建好，没见过失败。要单独验冷启动得只跑那个 describe 并先移走导入缓存。未动手
 - **核查**：单跑 `GODOT_PATH=<4.7.2> npx vitest run test/gdscript-unit.test.ts`；超时 `grep -n "testTimeout" vitest.config.ts`；全量复现时在 `Failed Tests` 段里找 `values_equal: 同类型直接 ==`
+- **复发记录**：2026-12-19 全量 1 次；修复后暂无
+
+## FLAKY-012 · 明文降级前的归属核验在负载下超时，真实 `EditorConnection` 的用例报 `PEER_UNVERIFIED`（已修复）
+
+- **首见**：2026-12-17（分支 `chore/agent-instruction-text-phase2-20261217` 的工作区，不限 worker 的全量；当时记成 FLAKY-008，机理记的是握手超时）。2026-12-19 第四轮全维度审查的全量（master `d62f86e9`，Godot 4.7.2，默认并行）里以 `PEER_UNVERIFIED` 的报错形态再见，记为本条
+- **位置**（行号为修复前）：`test/editor-tool-executor.test.js`，用例「forwards unknown tool args as-is to plugin」（该文件真实 WS 的 5 个用例同形态，负载再重一点都会中）；`test/editor-fallback-integration.test.js` 的 path D（第 247 行），以及 FLAKY-008 记的 path A / path B（第 137 / 177 行）与同文件 path C（第 213 行）
+- **现象**：`ConnectionError: [PEER_UNVERIFIED] 端口 N 上的监听进程的归属无法核验(查询不到、无权限或超时),已拒绝明文认证(secret 未发送)`，堆栈 `EditorConnection.assertLegacyPeerTrusted` ← `performAuth`；fallback 集成文件里不抛到用例，表现成 `expected 'headless' to be 'editor'`。全量 Duration 275.81 秒，其余 555 个文件通过。失败后单跑：`editor-tool-executor` 30 passed（17.11 秒）、`editor-fallback-integration` 4 passed（18.88 秒）
+- **根因（已证实）**：两个文件用真实的 `EditorConnection`，假插件对 `auth_begin` 回的是不带 challenge 的 result，连接必走明文降级；降级之前要查端口监听进程是否属于当前用户（`src/core/port-listener-owner.ts`，Windows 上起 PowerShell：两次 `netstat` 加一次 CIM 查询，单次上限 8 秒，空闲机器上一次 2~3 秒）。全量负载下这次查询没有在上限内给出结论，判成 `unknown`，按 fail-closed 拒绝认证。这两个文件没有替身 `probeListenerOwner`（同期的 `test/editor-connection.test.js` 等 4 个文件都替了），每个连接都真查一次。确定性复现：把探测上限压到 1 毫秒——`GODOT_MCP_PEER_OWNER_PROBE_TIMEOUT_MS=1 npx vitest run test/editor-tool-executor.test.js test/editor-fallback-integration.test.js`，修复前 9 条失败（5 + 4），报错与堆栈同上。负载下那几次失败究竟是查询超时还是 CIM 查询被拒，没有保留现场，两者都判 `unknown`；修复不依赖这个区分。修复后的全量（默认并行，223.68 秒，起跑时 CPU 0%）期间在旁边另起进程对同一查询采样：全量进行中的 7 个样本 2.2–7.7 秒，最慢一次 7.73 秒，离 8 秒上限只剩 3%；全量开始前与结束后的样本 2.1–3.9 秒。超时的解释成立。
+- **与当次改动的关系**：2026-12-19 的那一轮只做审查、没有改代码；`port-listener-owner.ts` 是 2026-12-07 引入的，4 次复发都在它之后
+- **修复**：（一）两个文件把归属查询替身为「当前用户」（`vi.mock('../src/core/port-listener-owner.js')`，与 `test/editor-connection.test.js` 同款），握手、认证降级、重连与降级接线仍走真实代码；同一环境变量下复跑 34 条全过，不带时也全过。（二）探测上限留出 env 出口 `GODOT_MCP_PEER_OWNER_PROBE_TIMEOUT_MS`（正整数毫秒，未设或非法回落 8000、超过 60000 按 60000 取；默认值不变），给机器长期高负载、又要连旧版插件 / bridge 的使用方。真实环境里的降级路径由默认跳过的 `test/e2e-legacy-peer-owner-real.test.ts` 与 `test/core/port-listener-owner.test.ts`（都需 `GODOT_MCP_E2E_PEER_OWNER=1`）盯着，修复后跑过一轮 21 条全过。修复后默认并行的全量 8600 条通过 / 104 条跳过 / 0 失败，日志里没有 `PEER_UNVERIFIED`。
+- **没变的**：产品路径上探测在重负载机器上仍可能超时并拒绝明文降级，这是有意的 fail-closed；用 challenge-response 的新版插件与 bridge 不经过这里
+- **核查**：复现命令见上；超时常量 `grep -n "DEFAULT_PROBE_TIMEOUT_MS\|probeTimeoutMs" src/core/port-listener-owner.ts`；全量复现时在 `Failed Tests` 段里找 `PEER_UNVERIFIED`
+- **复发记录**：2026-12-17 全量 2 次、2026-12-18 验证技能选测 1 次（原记在 FLAKY-008）；2026-12-19 全量 1 次（两个文件各 1 条）——4 次运行共 5 条；修复后暂无
+
+## FLAKY-013 · `check-changelog-sync` 的用例在全量负载下 10 秒超时（已修复）
+
+- **首见**：2026-12-19（第四轮全维度审查的全量，master `d62f86e9`，Godot 4.7.2，默认并行；同一轮全量里另两个文件中的是 FLAKY-012）
+- **位置**（行号为修复前）：`test/scripts/check-changelog-sync.test.ts`，用例「正文只有署名尾行的短提交，尾行里的追踪号形态字样不算（主题与正文须按行拼接）」（第 146 行）与「全大写评审发现编号（CRITICAL-1 / NIT-2）与技术词（UTF-8 / SHA-256）不是登记键」（第 165 行）
+- **现象**：`Error: Test timed out in 10000ms`。失败后单跑本文件 18 passed（审查报告记 16.51 秒）
+- **机理（读码 + 单跑计时可得，未做负载复现）**：每个用例都在临时仓库里串行起一批子进程（`git init`、逐笔 `add` / `commit` / `rev-parse`，再起一个 node 跑脚本本体，脚本里再调 git），共用 `vitest.config.ts` 默认的 10 秒。空闲机器上单跑整文件 18 条 14.2 秒，单条 555–1120 毫秒——默认预算只有约 9~18 倍余量，全量负载下子进程起得慢就越线
+- **修复**：三个 describe 各给 `{ timeout: 60_000 }`。Vitest 4.1.12 下 describe 级超时对内部用例生效，用一次性探针实测过：`{ timeout }` 对象写法与第三参数写法各放一条睡 11.5 秒的用例，都通过；没有 describe 超时的对照组 10 秒超时失败。读运行器源码片段会得出「describe 超时只传给钩子」的错误印象，以实测为准（传播点在 `@vitest/runner` 产物的 suiteFn 里：`inherit repeats, retry, timeout from suite` 一行把 describe 的选项并给用例）；这也说明 FLAKY-011 那次的 describe 级写法是有效的（当时冷启动只用了 7 秒，没有触到 10 秒线）。修复后默认并行的全量 8600 条通过 / 104 条跳过 / 0 失败，日志里没有 `timed out`。
+- **同族暴露面（未排查）**：同样「子进程密集 + 默认 10 秒」的测试文件有多少没有数过；FLAKY-006（dap 257 次串行请求）同型，仍开放
+- **核查**：单跑 `npx vitest run test/scripts/check-changelog-sync.test.ts --reporter=verbose` 看逐用例耗时；超时 `grep -n "testTimeout" vitest.config.ts`；全量复现时在 `Failed Tests` 段里找位置是 `test/scripts/check-changelog-sync.test.ts` 的 `timed out in 10000ms`
 - **复发记录**：2026-12-19 全量 1 次；修复后暂无
