@@ -7,6 +7,7 @@
 // killOrphanGodotProcesses 改为薄包装,importer 签名不变。
 
 import { spawn } from 'child_process';
+import { StringDecoder } from 'string_decoder';
 import { getLogger } from './logger.js';
 
 const isWin = process.platform === 'win32';
@@ -107,10 +108,15 @@ function runShellScan(
     const timer = setTimeout(() => {
       if (!settled && !ps.killed) { settled = true; ps.kill(); resolve(0); }
     }, ORPHAN_SCAN_TIMEOUT_MS);
+    // 2026-12-20(第五轮审查 L-2):逐块 toString() 会把跨块的多字节字符解成替换符,改为字符流解码。
+    // 这条通道的 stdout 只有 PID 数字(路径匹配在 shell 命令里做),受影响的只有进 debug 日志的 stderr。
+    // 测试替身可能直接发字符串,原样接。
+    const outDecoder = new StringDecoder('utf8');
+    const errDecoder = new StringDecoder('utf8');
     let out = '';
     let stderr = '';
-    ps.stdout.on('data', (d: Buffer) => { out += d.toString(); });
-    ps.stderr.on('data', (d: Buffer) => { stderr += d.toString(); });
+    ps.stdout.on('data', (d: Buffer | string) => { out += typeof d === 'string' ? d : outDecoder.write(d); });
+    ps.stderr.on('data', (d: Buffer | string) => { stderr += typeof d === 'string' ? d : errDecoder.write(d); });
     ps.on('close', () => {
       clearTimeout(timer);
       if (settled) return;

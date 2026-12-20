@@ -15,6 +15,8 @@ vi.mock('child_process', () => ({
   }),
 }));
 import { spawn } from 'child_process';
+import { EventEmitter } from 'events';
+import { getLogger } from '../src/core/logger.js';
 import {
   resetState,
   getRunningProcess,
@@ -697,6 +699,33 @@ describe('killOrphanGodotProcesses', () => {
     }));
     const count = await killOrphanGodotProcesses('/some/project', { fullSystemScan: true });
     expect(count).toBe(0);
+  });
+
+  it('opt-in fullSystemScanGodot: stderr 里的多字节字符被拆到两个块里仍是原字(2026-12-20 第五轮审查 L-2)', async () => {
+    const stderrBus = new EventEmitter();
+    spawn.mockImplementationOnce(() => ({
+      stdout: { on: vi.fn() },
+      stderr: stderrBus,
+      on: vi.fn((evt, cb) => { if (evt === 'close') setTimeout(() => cb(0), 0); }),
+      killed: false,
+      kill: vi.fn(),
+      pid: 77778,
+    }));
+    const debugSpy = vi.spyOn(getLogger(), 'debug').mockImplementation(() => {});
+    // 输出流的 handler 在 spawn 的同一个调用栈里注册完,这里可以直接发
+    const pending = killOrphanGodotProcesses('/some/project-stderr-utf8', { fullSystemScan: true });
+    const bytes = Buffer.from('Get-CimInstance : 无法连接到 WMI 服务\n');
+    const cut = bytes.indexOf(Buffer.from('务')) + 1;   // 「务」的第 1、2 个字节之间
+    stderrBus.emit('data', bytes.subarray(0, cut));
+    stderrBus.emit('data', bytes.subarray(cut));
+
+    const count = await pending;
+    // mockRestore 会清空调用记录,日志行要先取
+    const stderrLine = debugSpy.mock.calls.map(c => c[1]).find(m => typeof m === 'string' && m.includes('orphan scan stderr'));
+    debugSpy.mockRestore();
+    expect(count).toBe(0);
+    expect(stderrLine).toContain('无法连接到 WMI 服务');
+    expect(stderrLine).not.toContain('�');
   });
 });
 
