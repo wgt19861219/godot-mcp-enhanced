@@ -1,11 +1,13 @@
 // src/tools/rule-templates.ts
 // 详细子系统规则模板，供 setup_project_rules 写入目标项目
 //
-// ⚠️ 维护注意：本文件中的模板内容与 .claude/rules/godot-mcp-*.md 是两份独立副本。
-// 更新规则时，必须同步修改两处：(1) .claude/rules/ 下的实际文件 (2) 此处的模板。
+// ⚠️ 维护注意：本文件中的模板内容与规则副本 godot-mcp-*.md 是两份独立副本。
+// 更新规则时，必须同步修改两处：(1) 规则副本文件——core 在 .claude/rules/（Claude Code
+// 每会话自动加载），其余 8 份在 docs/rules/（按需读，2026-12-17 起） (2) 此处的模板。
 // 分发追踪由 .godot-mcp-manifest.json 解决（见 setup_project_rules 的 reconcile），
-// 但模板源与 .claude/rules/ 仍需保持一致 —— CI 的 check-rules-version-bump 脚本
-// 会在模板变更时强制要求 package.json 版本 bump。
+// 但模板源与规则副本仍需保持一致——CI 的 check-rules-content-sync 脚本以 STRICT 模式
+// 逐字比对两处（drift 即失败），check-rules-version-bump 脚本则在模板变更时强制要求
+// package.json 版本 bump。
 
 /**
  * 所有详细规则文件的映射：文件名 → 内容
