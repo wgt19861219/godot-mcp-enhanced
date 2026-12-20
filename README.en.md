@@ -266,6 +266,88 @@ This auto-generates:
 - Node.js >= 20 (matches package.json engines)
 - GUT addon (for `run_tests`)
 
+## Environment Variables
+
+Variables marked as feature flags only accept `true` (case-insensitive) when set; any other value turns the flag off, and an unset variable uses the default. Full descriptions are in the Chinese `README.md` (section 环境变量); the memory-guard variables are listed in the next section.
+
+| Variable | Description | Default |
+|----------|-------------|---------|
+| `GODOT_PATH` | Path to the Godot executable | auto-detected (PATH / registry / Scoop / Downloads) |
+| `GODOT_PROJECT_PATH` | Default project path | auto-detected from cwd |
+| `ALLOWED_PROJECT_PATHS` | Project path allow-list (semicolon-separated; deny-by-default, unset means cwd only; each entry covers its whole subtree) | unset (cwd only) |
+| `GODOT_MCP_SEARCH_PATHS` | Extra Godot search directories (semicolon-separated) | none |
+| `GODOT_MCP_ALLOWED_GODOT_PATHS` | Allow-list of Godot binaries (semicolon-separated, realpath-normalized). Empty = fall back to `~/.godot-mcp/godot-paths.json`; both empty = back-compat pass-through | empty (falls back to config) |
+| `DEBUG` | Verbose logging | `false` |
+| `GODOT_MCP_PROFILE` | Tool profile: `basic`/`lite`/`minimal`/`full`/`bridge_dev`/`3d_dev` or a comma-separated group list. **Default `basic`** | `basic` |
+| `GODOT_MCP_MODE` | Legacy spelling of the profile (`minimal`/`lite`/`full`, lower priority than `GODOT_MCP_PROFILE`); `editor` = connect to the editor plugin at startup | unset (`basic`, headless) |
+| `GODOT_MCP_NO_FALLBACK` | `true` = with `GODOT_MCP_MODE=editor`, exit (code 1) instead of degrading to headless when the editor plugin cannot be reached | `false` |
+| `GODOT_MCP_READ_ONLY` | `true` = read-only mode (write actions are rejected; alias `READ_ONLY_MODE`) | `false` |
+| `GODOT_MCP_STARTUP_CLEANUP` | Feature flag. `true` = clean up Godot processes left over from a previous session at startup (the second, machine-wide scan takes about 15 s; use with care on shared machines) | `false` |
+| `GODOT_MCP_AUTO_IMPORT` | `false` = disable the automatic `godot --headless --import` warm-up (run when `.godot/imported/` is missing or new assets are detected) | on |
+| `GODOT_MCP_UPDATE_CHECK` | npm update check at startup: `false`/`0`/`no`/`off` (case-insensitive) turns it off; a manual `self_update(action=check)` is not affected | on |
+| `GODOT_MCP_INSTALL_TAG` | Pins the version tag installed by the CLI `install` command (e.g. `4.7.2-stable`) | unset (latest) |
+| `GODOT_MCP_CLASS_CACHE_IMPORT_TIMEOUT_MS` | Timeout of the automatic `--import` run that rebuilds the class cache when `write_script`/`edit_script` add or change a `class_name` (ms, clamped to 1000-120000) | `15000` |
+| `GODOT_MCP_MULTI_INSTANCE` | Feature flag. `true` = multi-instance mode (several servers coexist; cross-instance requests are forwarded over HTTP) | `false` |
+| `GODOT_MCP_INSTANCE_PORT_RANGE` | HTTP port range for multi-instance mode, format `start-end` | `9081-9090` |
+| `GODOT_MCP_MAX_SESSIONS` | Max number of projects run in parallel by `run_project` | `4` |
+| `GODOT_MCP_MAX_FINISHED_SESSIONS` | Number of finished-run output snapshots kept per project (FIFO eviction; this is what `get_debug_output` reads after a window closes) | `16` |
+| `GODOT_MCP_NO_DASHBOARD` | `1`/`true` = do not auto-open the Dashboard TUI in a new terminal window | unset |
+| `GODOT_MCP_WEB_GUI` | `0` = disable the web panel server | on |
+| `GODOT_MCP_WEB_GUI_PORT` | First port tried by the web panel (up to 20 ports are tried) | `9550` |
+| `GODOT_MCP_WEB_GUI_ENTRY` | `0` = do not write the panel entry page file | written |
+| `GODOT_MCP_BRIDGE_PORT` | First listen port of the game bridge (auto-increments when occupied, up to +9) | `9081` |
+| `GODOT_MCP_BRIDGE_PERSISTENT_SECRET` | `true` = the game bridge uses a fixed secret (no re-handshake after the 5-minute TTL; the secret no longer rotates, so local testing only; read by the game process, set before launching it) | unset |
+| `GODOT_MCP_EDITOR_PERSISTENT_SECRET` | `true` = the editor plugin reuses the existing `mcp_editor.key` (never regenerated or deleted; a security downgrade, local testing only) | `false` |
+| `GODOT_MCP_EDITOR_RECONNECT_ATTEMPTS` | Max reconnection attempts after the editor connection drops (used with the next two variables) | `20` |
+| `GODOT_MCP_EDITOR_RECONNECT_INTERVAL` | Initial reconnection interval (ms); grows on later attempts | `1000` |
+| `GODOT_MCP_EDITOR_RECONNECT_MAX_INTERVAL` | Upper bound of the reconnection interval (ms) | `60000` |
+| `GODOT_MCP_EDITOR_REQUEST_TIMEOUT_MS` | Per-request timeout of the editor WebSocket connection (ms). The MCP client's own request timeout is outside the control of the server | `30000` |
+| `GODOT_MCP_FORWARD_TIMEOUT_MS` | Timeout of multi-instance HTTP forwarding (ms) | `30000` |
+| `GODOT_MCP_BRIDGE_REQUIRE_CR_AUTH` | `true` = require the challenge-response handshake for the bridge and refuse the plaintext fallback (alias `GODOT_MCP_REQUIRE_CR_AUTH`) | `false` |
+| `GODOT_MCP_EDITOR_REQUIRE_CR_AUTH` | `true` = require the challenge-response handshake for the editor plugin and refuse the plaintext fallback (alias `GODOT_MCP_REQUIRE_CR_AUTH`) | `false` |
+| `GODOT_MCP_PEER_OWNER_PROBE_TIMEOUT_MS` | Timeout of the single owner probe run before a plaintext fallback (ms; values above 60000 are clamped) | `8000` |
+| `GODOT_MCP_BRIDGE_DISABLE` | `1` = the game process does not start the bridge | unset |
+| `GODOT_MCP_BRIDGE_ALLOWED_PROFILES` | Comma-separated build profiles allowed to start the bridge (a release build should not ship the bridge) | `debug` |
+| `GODOT_MCP_BRIDGE_EXTRA_METHODS` | Comma-separated extension of the bridge read-only method allow-list (the built-in denylist still applies) | unset |
+| `GODOT_MCP_BRIDGE_CUSTOM_HOT_RELOAD` | `0` = disable the custom hot reload of the bridge | on |
+| `GODOT_MCP_EDITOR_CALL_DENYLIST_OVERRIDE` | Comma-separated additions to the denylist of editor `call` actions (can only add; an explicit empty string removes the denylist entirely, at your own risk) | unset |
+| `GODOT_MCP_UNRESTRICTED` | `true` = disable path restrictions (development only) | `false` |
+| `GODOT_MCP_SANDBOX` | `disabled`/`strict`/default | default (scan) |
+| `GODOT_MCP_ALLOW_UNSAFE` | `true` = allow blocked dangerous operations (development only) | `false` |
+| `GODOT_MCP_DISABLE_SAFETY` | `true` = one of the two opt-out switches for the GDScript sandbox scan (together with `GODOT_MCP_ALLOW_UNSAFE`; both also require `GODOT_MCP_UNRESTRICTED=true`) | `false` |
+| `GODOT_MCP_ALLOW_UNSAFE_CONFIRM` | `true` = skip the out-of-band confirmation for confirm-class write operations (weakens a safety net; the server refuses to start with it in production) | `false` |
+| `GODOT_MCP_EXTRA_DANGEROUS_PATTERNS` | Extra sandbox deny patterns as a JSON array (one regex source per item) | unset |
+| `GODOT_MCP_PRIVILEGED_GROUPS` | Comma-separated list of gated tool groups to unlock (e.g. `code-execution` unlocks `execute_gdscript`) | unset (all gated) |
+| `GODOT_MCP_UNTRUSTED_ENVELOPE` | `0` = disable the untrusted-content envelope on read-path output | on |
+| `GODOT_MCP_AUDIT` | Audit log (local disk only). Any value other than `true`/`1` turns it off | on |
+| `GODOT_MCP_AUDIT_STRICT` | `true` = a failed audit write fails the tool call | `false` |
+| `GODOT_MCP_AUDIT_CODE` | `true` = the audit log records the executed GDScript (string literals are redacted) | `false` |
+| `GODOT_MCP_AUDIT_EXTERNAL_DIR` | Audit log directory override | `~/.godot-mcp/audit` |
+| `GODOT_MCP_MACHINE_AUDIT_FILE` | Machine-level audit trail file override | `~/.godot-mcp/machine-audit.jsonl` |
+| `GODOT_MCP_RESTORE_POINTS_DIR` | Restore-point directory (snapshots taken before scene changes) | `~/.godot-mcp/restore-points` |
+| `GODOT_MCP_QA_REPORTS_DIR` | QA report output directory | `~/.godot-mcp/qa-reports` |
+| `GODOT_MCP_INFLIGHT_DIR` | Inflight execution registry directory override | `~/.godot-mcp` |
+| `GODOT_MCP_INFLIGHT_LOG` | `0` = disable the inflight orphan-execution log | on |
+| `GODOT_MCP_OVERRIDES` | Semicolon-separated override scripts injected as `MCPOVERRIDE_*` autoloads at startup | unset |
+| `GODOT_MCP_PRETTY_JSON` | `1` = indented JSON tool output | `0` |
+| `GODOT_MCP_VAULT_PATH` | Obsidian vault path (overrides `vaultPath` in the user settings) | unset (user settings) |
+| `GODOT_MCP_TELEMETRY` | Anonymous telemetry, opt-in | `false` |
+| `GODOT_MCP_TELEMETRY_ENDPOINT` | Telemetry endpoint (only meaningful with `GODOT_MCP_TELEMETRY=true`) | unset (nothing is sent) |
+| `GODOT_MCP_VISION_KEY` | API key for the vision route of `screenshot(action=analyze)` (opt-in) | unset |
+| `GODOT_MCP_VISION_BASE_URL` | Base URL of the vision route (point it at a self-hosted gateway to avoid the built-in external endpoint) | unset (built-in endpoint) |
+| `GODOT_MCP_VISION_MODEL` | Model requested by the vision route | unset (router default) |
+| `GODOT_MCP_VISION_TIMEOUT_MS` | Per-request timeout of the vision route (ms) | unset (router default) |
+| `GODOT_MCP_TOOL_DEADLINE_MS` | Global deadline for a single tool call (ms); `<=0` disables it | `3600000` |
+| `GODOT_MCP_TOOL_GROUPS` | Feature flag. Dynamic tool-group activation (`manage_tools`) | on |
+| `GODOT_MCP_RESPONSE_LIMIT` | Feature flag. Tool output size protection (oversized results are truncated with a notice) | on |
+| `GODOT_MCP_HEALTH_MONITOR` | Feature flag. Connection health monitoring | on |
+| `GODOT_MCP_ELICITATION` | Feature flag. Confirmation (elicitation) middleware; when off, that step passes through | on |
+| `GODOT_MCP_TOOL_CIRCUIT_BREAKER` | Feature flag. Per-tool failure circuit breaker (write actions only; 3 identical failures in a row are refused, half-open after 10 minutes) | on |
+| `GODOT_MCP_WARN_LEGACY` | `1` = warn when a legacy tool name is migrated | `0` |
+| `GODOT_TEST_MODE` | Injected as `1` into headless tool processes so project autoloads do not touch real `user://` saves | `1` for headless tools |
+
+> **Note:** variables that the source reads by prefix (`GODOT_MCP_BRIDGE_*` / `GODOT_MCP_EDITOR_*` / `GODOT_MCP_DECLARED_MB_*`) are listed individually in this table and in the next section. Internal and test-injection variables (`GODOT_MCP_SPAWN_MARKER`, `GODOT_MCP_BRIDGE_PORT_OVERRIDE`, `GODOT_MCP_BRIDGE_REGISTRY_DIR`, `GODOT_MCP_BRIDGE_OWNER_PID`) are written by the server into child process environments and must not be set by hand. The legacy name `GODOT_MCP_FULL_SYSTEM_SCAN` has no consumer and does nothing; the current switch is `GODOT_MCP_STARTUP_CLEANUP`.
+
 ## Memory Guard Environment Variables (v0.38.2+)
 
 Admission control (three checks before every Godot spawn) + per-process budget watchdog + machine-level soft/hard pressure thresholds + idle-session reaping + observability panel (see `CHANGELOG.md` [0.39.0] for details). Lease ledger is shared across servers at `~/.godot-mcp/memory-leases.json`.

@@ -740,6 +740,45 @@ npx godot-mcp-enhanced rules --paths "D:/proj/A;D:/proj/B"
 | `GODOT_TEST_MODE` | 测试模式开关：所有 headless 工具进程（`scene` 引擎路径 / `validate_scripts` / `execute_gdscript` / `ui_*` / `run_tests` / `screenshot`）默认注入 `1` 以防项目 autoload 误写玩家真实 `user://` 存档；外部显式设 `0`/`false` 可关闭；`run_project` 与 `launch_editor` 仅透传不默认注入 | headless 工具默认 `1`；`run_project`/`launch_editor` 未设 |
 | `GODOT_MCP_CLASS_CACHE_IMPORT_TIMEOUT_MS` | `write_script` / `edit_script` 检测到新增或变更 `class_name` 时自动 `godot --headless --import` 重建类缓存的超时上限（毫秒，范围 `1000`–`120000`；留余量防撞客户端 30s 硬超时） | `15000` |
 
+**其他 / 高级开关**——多数场景用不到,排查与调优时再查。标「特性开关」的变量设了就只认 `true`(不分大小写),其余任何值都等于关闭;未设取默认值。
+
+| 变量 | 说明 | 默认值 |
+|------|------|--------|
+| `GODOT_MCP_NO_FALLBACK` | `true`=与 `GODOT_MCP_MODE=editor` 搭配——启动时连不上编辑器插件不降级 headless,直接退出进程(`exit 1`;适合必须走编辑器通道的场景) | `false`(连不上降级 headless) |
+| `GODOT_MCP_READ_ONLY` | `true`=只读模式(写类操作一律拒绝;别名 `READ_ONLY_MODE`) | `false` |
+| `GODOT_MCP_MULTI_INSTANCE` | 特性开关——`true`=多实例模式(多个 server 实例并存,跨实例请求经 HTTP 转发,超时见 `GODOT_MCP_FORWARD_TIMEOUT_MS`) | `false` |
+| `GODOT_MCP_INSTANCE_PORT_RANGE` | 多实例 HTTP 监听端口范围,格式 `起-止` | `9081-9090` |
+| `GODOT_MCP_MAX_FINISHED_SESSIONS` | 已结束运行会话的输出快照保留数(按项目分桶,超出按先进先出淘汰;关窗后 `get_debug_output` 查的就是这些快照) | `16` |
+| `GODOT_MCP_NO_DASHBOARD` | `1`/`true`=不自动弹出 Dashboard TUI(默认首次调用时在新终端窗口弹出;Web 面板激活时本就不弹) | 未设 |
+| `GODOT_MCP_WEB_GUI_PORT` | Web 面板端口起点(被占则向后顺延,最多试 20 个) | `9550` |
+| `GODOT_MCP_WEB_GUI_ENTRY` | `0`=不生成面板入口页文件 | 生成 |
+| `GODOT_MCP_BRIDGE_PERSISTENT_SECRET` | `true`=游戏 Bridge 改用固定密钥(免 5 分钟 TTL 过期后的重新握手;密钥不再轮换,仅本地长循环/测试用;由游戏进程读取,须在启动游戏前设置) | 未设 |
+| `GODOT_MCP_EDITOR_PERSISTENT_SECRET` | `true`=编辑器插件复用现有 `mcp_editor.key`(不重生成,退出时也不删除;安全降级,仅本地测试用) | `false` |
+| `GODOT_MCP_EDITOR_RECONNECT_ATTEMPTS` | 编辑器连接断开后的重连次数上限(与下面两行配套) | `20` |
+| `GODOT_MCP_EDITOR_RECONNECT_INTERVAL` | 编辑器重连的首次间隔(毫秒),之后逐次加长 | `1000` |
+| `GODOT_MCP_EDITOR_RECONNECT_MAX_INTERVAL` | 编辑器重连间隔的上限(毫秒) | `60000` |
+| `GODOT_MCP_BRIDGE_ALLOWED_PROFILES` | 允许启动 Bridge 的构建档,逗号分隔(默认只在 debug 档启动;发布版不该带 Bridge) | `debug` |
+| `GODOT_MCP_BRIDGE_EXTRA_METHODS` | 追加 Bridge 只读方法白名单,逗号分隔(项目自定义的只读查询方法要经 `game_query` 调用时登记在此;内置的硬编码黑名单仍然生效) | 未设 |
+| `GODOT_MCP_BRIDGE_CUSTOM_HOT_RELOAD` | `0`=关闭 Bridge 的自定义热重载 | 开 |
+| `GODOT_MCP_EDITOR_CALL_DENYLIST_OVERRIDE` | 追加编辑器 `call` 类操作的拒绝名单,逗号分隔(只能加不能减;显式设为空串表示完全放开,风险自担) | 未设 |
+| `GODOT_MCP_DISABLE_SAFETY` | `true`=关闭 GDScript 沙箱扫描的两个旁路开关之一(另一个是 `GODOT_MCP_ALLOW_UNSAFE`;须同时设 `GODOT_MCP_UNRESTRICTED=true` 才生效;仅本地开发用) | `false` |
+| `GODOT_MCP_EXTRA_DANGEROUS_PATTERNS` | 追加沙箱危险模式,JSON 数组(每项一个正则源串;给项目自定义的危险 API 加拦截用) | 未设 |
+| `GODOT_MCP_AUDIT_STRICT` | `true`=审计写失败时判本次调用失败(磁盘满或权限异常不再静默) | `false` |
+| `GODOT_MCP_AUDIT_EXTERNAL_DIR` | 审计日志目录覆盖 | `~/.godot-mcp/audit` |
+| `GODOT_MCP_MACHINE_AUDIT_FILE` | 机器级审计流水(machine-audit)文件路径覆盖 | `~/.godot-mcp/machine-audit.jsonl` |
+| `GODOT_MCP_RESTORE_POINTS_DIR` | 还原点目录(场景改动前的快照落在这里,供回滚) | `~/.godot-mcp/restore-points` |
+| `GODOT_MCP_QA_REPORTS_DIR` | QA 报告输出目录 | `~/.godot-mcp/qa-reports` |
+| `GODOT_MCP_TELEMETRY_ENDPOINT` | 遥测上报地址(仅 `GODOT_MCP_TELEMETRY=true` 时有意义) | 未设(不发) |
+| `GODOT_MCP_VISION_MODEL` | `screenshot(action=analyze)` 走视觉路由(需 `vision_route=true` 且设了 `GODOT_MCP_VISION_KEY`)时请求的模型名 | 未设(路由默认) |
+| `GODOT_MCP_VISION_TIMEOUT_MS` | 视觉路由单次请求超时(毫秒) | 未设(路由默认) |
+| `GODOT_MCP_TOOL_GROUPS` | 特性开关——工具组动态启停(`manage_tools` 按组激活或停用工具) | 开 |
+| `GODOT_MCP_RESPONSE_LIMIT` | 特性开关——工具输出体量上限保护(超限结果截断并提示) | 开 |
+| `GODOT_MCP_HEALTH_MONITOR` | 特性开关——连接健康监测(心跳与断线检测) | 开 |
+| `GODOT_MCP_ELICITATION` | 特性开关——确认弹窗(elicitation)中间件;关闭后这一步直接放行 | 开 |
+| `GODOT_MCP_WARN_LEGACY` | `1`=旧工具名迁移时打 warning | `0` |
+
+> **说明**:源码里按前缀拼接读取的同族变量(`GODOT_MCP_BRIDGE_*`/`GODOT_MCP_EDITOR_*`/`GODOT_MCP_DECLARED_MB_*`)均已逐个列出;内部与测试注入项(`GODOT_MCP_SPAWN_MARKER`/`GODOT_MCP_BRIDGE_PORT_OVERRIDE`/`GODOT_MCP_BRIDGE_REGISTRY_DIR`/`GODOT_MCP_BRIDGE_OWNER_PID`)由 server 自己写进子进程环境,不要手工设置。
+
 > **内存治理采样回看(四期 v0.41.0)**:守卫开启时治理事件默认落到 `~/.godot-mcp/memory-guard-events.jsonl`(**含项目路径与 pid**);关闭设 `GODOT_MCP_MEM_SAMPLE=0`,删除文件即清空,`uninstall --purge` 清整个 `~/.godot-mcp/`。档位/阈值该不该调的回看判定标准见 [docs/memory-guard-lookback.md](docs/memory-guard-lookback.md);安装用户运行只读分析工具:`node node_modules/godot-mcp-enhanced/scripts/memguard-review.mjs`(不自动调档)。
 
 > **⚠️ BREAKING(G7)**:默认 profile 从 `full` 改 `basic`(对齐 GoPeak compact,省 AI context window)。升级后 tools/list 只暴露 basic(lite 9 组:core/bridge/animation/audio/signal/visual/code/test/profiler)。回退全量 46 工具:`GODOT_MCP_PROFILE=full`;或 AI 运行时 `manage_tools activate <groups>` 动态扩容(无需重启)。RCE action(execute_gdscript 等)始终经 action-gate gated,需 `GODOT_MCP_PRIVILEGED_GROUPS=code-execution` 解锁。
