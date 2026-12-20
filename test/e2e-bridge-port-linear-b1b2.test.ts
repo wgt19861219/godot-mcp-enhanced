@@ -48,6 +48,21 @@ function waitForPort(port: number, timeoutMs: number): Promise<boolean> {
   });
 }
 
+/** 轮询直到条件成立;超时返回 false(用于等本实例 stdout 里出现指定输出)。 */
+function waitFor(cond: () => boolean, timeoutMs: number): Promise<boolean> {
+  const deadline = Date.now() + timeoutMs;
+  return new Promise((resolveDone) => {
+    const tick = () => {
+      if (cond()) return resolveDone(true);
+      if (Date.now() > deadline) return resolveDone(false);
+      setTimeout(tick, 200);
+    };
+    tick();
+  });
+}
+
+const sleep = (ms: number): Promise<void> => new Promise((resolveDone) => setTimeout(resolveDone, ms));
+
 interface Spawned { proc: ChildProcess; getStdout(): string }
 
 /** Windows GUI 版 exe 不回 stdout——对齐 validation.ts 模式换 _console.exe 伴生二进制。 */
@@ -78,6 +93,7 @@ function killProc(sp: Spawned): void {
 }
 
 const WAIT_BRIDGE_MS = 40_000; // 首次 --headless 可能触发 import,放宽
+const DISABLE_GRACE_MS = 5_000; // 禁用提示出现后的观察期(单跑时一个实例从起到监听约 1 秒)
 let FIXTURE = '';
 
 describe.skipIf(!hasGodot)('B1/B2 端口线性避让 + DISABLE env e2e', { timeout: 240_000, sequential: true }, () => {
@@ -142,12 +158,16 @@ describe.skipIf(!hasGodot)('B1/B2 端口线性避让 + DISABLE env e2e', { timeo
 
     const c = spawnGame({ GODOT_MCP_BRIDGE_DISABLE: '1' });
     instances.push(c);
-    // 给足启动时间后断言"仍未起监听"(默认随机起点落 9081-9090 窗,探窗即覆盖)
-    const up = await waitForPort(9081, 8_000);
-    expect(up, 'DISABLE 下不得在默认窗口起监听').toBe(false);
+    // 只看本实例的证据,不探测端口:端口是机器级的,全量并发时别的 e2e 起的游戏会占住 9081,
+    // 探测结果与被测实例无关(FLAKY-005,修复前累计复发 10 次)。禁用提示打在 mcp_bridge.gd
+    // 的 _ready() 顶部、早于一切监听与 secret 写入,而监听只会从 _ready() 起——先等提示出现
+    // (进程提前退出就不空等),再留一段观察期;开关若失效,监听日志与 secret 会出现在这段观察期里。
+    await waitFor(
+      () => c.getStdout().includes('GODOT_MCP_BRIDGE_DISABLE') || c.proc.exitCode !== null, WAIT_BRIDGE_MS);
+    expect(c.getStdout().includes('GODOT_MCP_BRIDGE_DISABLE'), `须 print 禁用提示(含 env 名)。stdout 尾部: ${c.getStdout().slice(-400)}`).toBe(true);
+    await sleep(DISABLE_GRACE_MS);
     // 进程须活着(DISABLE 是禁用 bridge,不是杀游戏)
     expect(c.proc.exitCode, '游戏进程须继续运行(仅 bridge 禁用)').toBeNull();
-    expect(c.getStdout().includes('GODOT_MCP_BRIDGE_DISABLE'), '须 print 禁用提示(含 env 名)').toBe(true);
     expect(c.getStdout().includes('Listening on'), '不得有监听日志').toBe(false);
 
     // secret 文件:DISABLE 路径不写(前测实例用 9095/9096,窗口内 secret 只可能来自本实例)
