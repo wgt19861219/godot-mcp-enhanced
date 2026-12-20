@@ -715,6 +715,10 @@ async function _openSocket(timeout: number, legacyAuth: boolean): Promise<Socket
         sock.write(JSON.stringify({ id: 0, method: 'auth_begin' }) + '\n');
       }
     });
+    // UTF-8 按字符流解码(2026-12-20):下面的缓冲按 \n 分行后 JSON.parse,逐块 data.toString() 会把
+    // 跨块的多字节字符(中文节点名 / 错误串)解成替换符;setEncoding 之后 data 事件给的是字符串,
+    // 半个字符由解码器自己拼。
+    sock.setEncoding('utf8');
 
     // 3A: 认证阶段跟踪——cr-probe(探测)/cr-proof(proof 验证)/legacy(明文)。
     // cr-probe 收 error → 旧端(可降级重连);其余阶段 error = 真失败(secret 错/锁定)。
@@ -725,8 +729,8 @@ async function _openSocket(timeout: number, legacyAuth: boolean): Promise<Socket
       reject(new BridgeNotConnectedError(`Bridge auth timed out after ${timeout}ms`));
     }, timeout);
 
-    sock.on('data', (data: Buffer) => {
-      _socketBuffer += data.toString();
+    sock.on('data', (data: string) => {
+      _socketBuffer += data;
       let idx: number;
       while ((idx = _socketBuffer.indexOf('\n')) !== -1) {
         const line = _socketBuffer.substring(0, idx).trim();
@@ -826,9 +830,9 @@ async function _openSocket(timeout: number, legacyAuth: boolean): Promise<Socket
             // 只处理 method 字段存在的 push 消息(bridge/event);有 id 的响应由 sendToBridge
             // 的临时 handler 处理(两者各自维护独立 buffer,EventEmitter 广播不互相消费)。
             _pushBuffer = '';
-            sock.on('data', (data: Buffer) => {
+            sock.on('data', (data: string) => {
               if (_socket !== sock) return;  // P1-8 守卫
-              _pushBuffer += data.toString();
+              _pushBuffer += data;
               let idx: number;
               while ((idx = _pushBuffer.indexOf('\n')) !== -1) {
                 const line = _pushBuffer.substring(0, idx).trim();
@@ -1012,8 +1016,8 @@ export function sendToBridge(method: string, params: Record<string, unknown> = {
           ));
         }, timeout);
 
-        const onData = (data: Buffer) => {
-          buffer += data.toString();
+        const onData = (data: string) => {
+          buffer += data;
           let idx: number;
           while ((idx = buffer.indexOf('\n')) !== -1) {
             const line = buffer.substring(0, idx).trim();
@@ -1171,6 +1175,7 @@ function probeCr(port: number, secret: string, timeoutMs: number): Promise<boole
     const sock = createConnection({ port, host: BRIDGE_HOST }, () => {
       sock.write(JSON.stringify({ id: 0, method: 'auth_begin' }) + '\n');
     });
+    sock.setEncoding('utf8');  // 同 _doConnect:多字节字符跨块不坏
     const timer = setTimeout(() => done(false), timeoutMs);
     // M2: 累积 buffer 按 \n 分割,防响应跨 TCP 包导致 JSON.parse 失败。
     // 已解析行必须消费(substring(idx+1),对齐 :552/:654/:835 既有处理器)——否则
@@ -1180,9 +1185,9 @@ function probeCr(port: number, secret: string, timeoutMs: number): Promise<boole
     // 既有连接处理器)——同包多行不再等下一次 data 事件;challenge 行前有非 JSON
     // banner 行时免白耗 1s 超时(fail-closed 语义不变)。
     let buffer = '';
-    sock.on('data', (data: Buffer) => {
+    sock.on('data', (data: string) => {
       if (settled) return;
-      buffer += data.toString();
+      buffer += data;
       let idx = buffer.indexOf('\n');
       while (idx !== -1 && !settled) {
         const line = buffer.substring(0, idx);
@@ -1236,13 +1241,14 @@ async function degradeProbeLegacy(port: number, secret: string, timeoutMs: numbe
     const sock = createConnection({ port, host: BRIDGE_HOST }, () => {
       sock.write(JSON.stringify({ id: 0, method: 'auth', params: { secret } }) + '\n');
     });
+    sock.setEncoding('utf8');  // 同 _doConnect:多字节字符跨块不坏
     const timer = setTimeout(() => {
       if (!settled) { settled = true; sock.destroy(); resolve(false); }
     }, timeoutMs);
     let buffer = '';
-    sock.on('data', (data: Buffer) => {
+    sock.on('data', (data: string) => {
       if (settled) return;
-      buffer += data.toString();
+      buffer += data;
       // Nit-2(2026-10-22 审查): while 循环处理完 buffer 内全部完整行(同 probeCr)
       let idx = buffer.indexOf('\n');
       while (idx !== -1 && !settled) {
