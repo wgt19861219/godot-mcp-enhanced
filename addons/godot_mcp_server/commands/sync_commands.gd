@@ -181,7 +181,9 @@ func _on_node_removed(node: Node) -> void:
 
 func cleanup() -> void:
 	# P1-6 fix: 无条件尝试断开信号(防御 start_sync 中 connect 成功但 _syncing 状态异常的竞态 → 信号永久泄漏)
-	var tree = get_tree()
+	# 2026-12-20 修复:插件退出时本节点已先出树(子节点先于父节点),此时 get_tree() 为空,引擎报
+	# 「Parameter "data.tree" is null」;节点不在树里就没有信号可断。
+	var tree = get_tree() if is_inside_tree() else null
 	if tree != null:
 		if tree.node_added.is_connected(_on_node_added):
 			tree.node_added.disconnect(_on_node_added)
