@@ -27,8 +27,14 @@ export const THRESHOLDS = {
   // 校准后余量 ~640B/~600B。本条是批3 首录(同日)后的二次校准——批3 首录后同日二录,理由同批3:
   // 批 A(2026-10-26)已证 schema 结构形状不可砍,继续压只能伤描述可用性。warn 线全部不动;
   // ui desc 848B ≥ warn 800 是既有有意义瘦身提醒,只记录不调。error 硬线回弹语义保留。
-  perToolSchema: { warn: 6000,       error: 13600 },
-  perToolTotal:  { warn: 7000,       error: 14400 },
+  // perToolSchema/perToolTotal error 线三次校准(2026-12-20, 第五轮审查 L-3):ui schema 实测 13306B /
+  // total 14341B,距批4 二录校准线 13600/14400 仅余 294B/59B.构成是二录之后几批正当增量的累积
+  // (11-18/11-24 的 ui 修复与反馈批, 12-20 审查遗留批的 solve_from_current 空根求解),期间没有随批
+  // 校准,下一次动 ui 的参数或描述就会踩 error.同前例"校准不瘦身":批 A(2026-10-26)"结构形状不可砍,
+  // 继续压伤描述可用性"的结论仍成立.error 13600→14336(14KiB), 14400→15360(15KiB),校准后余量
+  // ~1030B/~1019B(按审查建议留 1KiB 级的可预见增量).warn 线不动;error 硬线回弹语义保留.
+  perToolSchema: { warn: 6000,       error: 14336 },
+  perToolTotal:  { warn: 7000,       error: 15360 },
   // totalSum warn 基线校准(2026-08-16 原型翻译层审查遗留⑤):实测 86412B,超旧线 80KB 5.5%,
   // 按项目"覆盖率阈值持续超 4% 应上调"惯例(vitest.config.ts 先例)上调至 90KB,消除长期
   // 恒 warn 噪声;error 120KB 硬线不动。单工具 desc warn(engine/game/ui 3 条)是有意义的
@@ -55,7 +61,10 @@ export const THRESHOLDS = {
   // Refero 批3 首任务 (2026-11-17):批1/批2 增量后全量实测 114376B,批3 tokens 层再 +~340B
   // 预计 ~114.7KB 越 112 旧线(余量仅 312B)——同前例接受水位,warn 线校准至 113*1024;
   // error 120KiB 硬线不动。回弹语义保留。
-  totalSum:      { warn: 113 * 1024, error: 120 * 1024 },
+  // totalSum warn 线再校准(2026-12-20, 第五轮审查 L-3):全量实测 117286B(~114.5KiB),越 113KiB 旧线
+  // 1574B.构成同上,二录之后几批正当增量累积,期间没有随批校准,成了长期恒 warn.同前例接受水位,warn 线
+  // 校准至 116*1024=118784B(余量 1498B);error 120KiB 硬线不动(余量 5594B).回弹语义保留.
+  totalSum:      { warn: 116 * 1024, error: 120 * 1024 },
   // 会话开始占用(2026-12-19,五仓库借鉴点定向深挖 第 1 条):带 anthropic/alwaysLoad 的工具定义不经
   // 工具检索直接进上下文,其余工具在支持工具检索的客户端里以名字占位。首录实测 3621B
   // (godot_get_context 2703B + 其余 45 个工具名 918B),按「实测向上取整到 KiB 再加 1KiB」给 warn
