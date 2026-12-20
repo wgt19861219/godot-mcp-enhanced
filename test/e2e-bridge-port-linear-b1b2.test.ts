@@ -92,13 +92,41 @@ function killProc(sp: Spawned): void {
   try { sp.proc.kill('SIGKILL'); } catch { /* best-effort */ }
 }
 
+/** 等进程退出;已退出立即返回,超时或 spawn 失败(只发 error 不发 exit)返回 false。 */
+function waitExit(proc: ChildProcess, timeoutMs: number): Promise<boolean> {
+  if (proc.exitCode !== null || proc.signalCode !== null) return Promise.resolve(true);
+  return new Promise((resolveDone) => {
+    const timer = setTimeout(() => resolveDone(false), timeoutMs);
+    const done = (exited: boolean) => { clearTimeout(timer); resolveDone(exited); };
+    proc.once('exit', () => done(true));
+    proc.once('error', () => done(false));
+  });
+}
+
+/**
+ * 删夹具目录。进程刚被杀时句柄还没放掉(Windows 上实测此时 rmSync 报 EPERM,约 165ms 后才能删),
+ * 所以间隔重试;预算用完仍删不掉就抛出来。原来这里把错误整个吞掉,每跑一次就在系统临时目录
+ * 留一个夹具目录,里面还有被强杀的实例来不及自己清掉的 bridge secret 文件(观察名单 FLAKY-005 的附带发现)。
+ */
+async function removeFixtureDir(dir: string, budgetMs: number): Promise<void> {
+  const deadline = Date.now() + budgetMs;
+  let lastErr: unknown;
+  for (;;) {
+    try { rmSync(dir, { recursive: true, force: true }); return; } catch (e) { lastErr = e; }
+    if (Date.now() >= deadline) break;
+    await sleep(200);
+  }
+  throw new Error(`夹具目录删不掉(进程是否还没退出?): ${dir} — ${lastErr instanceof Error ? lastErr.message : String(lastErr)}`);
+}
+
 const WAIT_BRIDGE_MS = 40_000; // 首次 --headless 可能触发 import,放宽
 const DISABLE_GRACE_MS = 5_000; // 禁用提示出现后的观察期(单跑时一个实例从起到监听约 1 秒)
+const KILL_WAIT_MS = 10_000; // 杀进程后等它退出的上限(实测约 165ms 内退出)
+const RM_BUDGET_MS = 5_000; // 删夹具目录的重试预算(进程退出后句柄释放可能再晚一点)
 let FIXTURE = '';
 
 describe.skipIf(!hasGodot)('B1/B2 端口线性避让 + DISABLE env e2e', { timeout: 240_000, sequential: true }, () => {
   const instances: Spawned[] = [];
-  let projectGodotSnap = '';
   let _initError: string | null = null;
 
   beforeAll(() => {
@@ -109,7 +137,6 @@ describe.skipIf(!hasGodot)('B1/B2 端口线性避让 + DISABLE env e2e', { timeo
       rmSync(FIXTURE, { recursive: true, force: true });
       mkdirSync(FIXTURE, { recursive: true });
       const config = readFileSync(resolve(__dirname, 'fixtures', 'self-destruct-e2e', 'project.godot'), 'utf-8');
-      projectGodotSnap = config;
       writeFileSync(resolve(FIXTURE, 'project.godot'),
         config.replace('config/name="self-destruct-e2e"', 'config/name="b1b2-port-e2e"'));
       // 最小 main 场景(空 Node 根——本测只验 bridge 生命周期,无需 UI)
@@ -121,13 +148,12 @@ describe.skipIf(!hasGodot)('B1/B2 端口线性避让 + DISABLE env e2e', { timeo
     }
   }, 60_000);
 
-  afterAll(() => {
+  afterAll(async () => {
     for (const sp of instances) killProc(sp);
-    try {
-      if (FIXTURE) writeFileSync(resolve(FIXTURE, 'project.godot'), projectGodotSnap);
-      rmSync(FIXTURE, { recursive: true, force: true });
-    } catch { /* best-effort */ }
-  });
+    // 先等进程真的退出再删夹具目录:刚杀完句柄还没放掉,此时 rmSync 报 EPERM
+    await Promise.all(instances.map((sp) => waitExit(sp.proc, KILL_WAIT_MS)));
+    if (FIXTURE) await removeFixtureDir(FIXTURE, RM_BUDGET_MS);
+  }, 30_000);
 
   it('B1: env PORT=9095 起两实例 → 9095/9096 线性监听(不被钳回 9081-9090 窗)', async (ctx) => {
     if (_initError) return ctx.skip(_initError);
