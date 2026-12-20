@@ -1,4 +1,7 @@
 import { describe, it, expect, vi } from 'vitest';
+import { readFileSync } from 'fs';
+import { dirname, isAbsolute, join } from 'path';
+import { fileURLToPath } from 'url';
 
 // Mock godot-finder
 vi.mock('../../src/core/godot-finder.js', () => ({
@@ -208,7 +211,19 @@ describe('detectMcpCommand 路径判定（M-6）', () => {
     withEntry('/repo/godot-mcp-enhanced/build/index.js');
     const r = detectMcpCommand();
     expect(r.command).toBe('node');
-    expect(r.args[0]).toContain('index.js');
+    // 入口是 setup 模块所在目录的上一级里的 index.js(vitest 下模块即源码 src/cli/setup.ts)
+    const setupModuleDir = dirname(fileURLToPath(new URL('../../src/cli/setup.ts', import.meta.url)));
+    expect(r.args[0]).toBe(join(setupModuleDir, '..', 'index.js'));
+    expect(isAbsolute(r.args[0])).toBe(true);
+  });
+
+  it('本地开发入口不依赖 import.meta.dirname(2026-12-20 第五轮审查 L-1)', async () => {
+    // import.meta.dirname 要 Node 20.11 起才有,而 engines 写的是 >=20.0.0:旧版本上它回落成 '.',
+    // 写进客户端配置的启动路径变成相对路径。CI 与开发机的 Node 都带它,行为用例抓不到这类回归,
+    // 所以直接钉住源码(engines 抬到 >=20.11 后可以删掉这条)。说明注释里会提到这个名字,不算使用。
+    const src = readFileSync(new URL('../../src/cli/setup.ts', import.meta.url), 'utf8');
+    const code = src.replace(/\/\*[\s\S]*?\*\//g, '').replace(/^[ \t]*\/\/.*$/gm, '');
+    expect(code).not.toContain('import.meta.dirname');
   });
 });
 

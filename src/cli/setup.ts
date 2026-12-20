@@ -1,5 +1,6 @@
 /** setup 命令 — 一键配置 AI 客户端 */
-import { join } from 'path';
+import { dirname, join } from 'path';
+import { fileURLToPath } from 'url';
 import { findGodot } from '../core/godot-finder.js';
 import { ALL_ADAPTERS } from './clients/index.js';
 import { getErrorMessage } from '../types.js';
@@ -34,7 +35,9 @@ export function detectMcpCommand(): { command: string; args: string[] } {
   }
 
   // 本地开发：用 node + 绝对路径
-  const devEntry = join(import.meta.dirname ?? '.', '..', 'index.js');
+  // 按模块 URL 解析(与 cli/ 其他命令同一写法):import.meta.dirname 要 Node 20.11 起才有,而 engines
+  // 写的是 >=20.0.0,旧版本上它会回落成相对路径(2026-12-20 第五轮审查 L-1)。
+  const devEntry = join(dirname(fileURLToPath(import.meta.url)), '..', 'index.js');
   return { command: 'node', args: [devEntry] };
 }
 
