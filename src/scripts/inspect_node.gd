@@ -146,16 +146,20 @@ func _get_signal_connections(node: Node) -> Array:
 	var connections = []
 	for conn in node.get_incoming_connections():
 		var entry = {}
-		if "signal" in conn:
-			entry["signal"] = str(conn["signal"])
-		if "source" in conn:
-			var src = conn["source"]
-			if src is Node:
-				entry["from"] = _path_of(src)
-			else:
-				entry["from"] = str(src)
-		if "method" in conn:
-			entry["method"] = str(conn["method"])
+		# 2026-12-20 修复:Godot 4.x 的条目只有 signal / callable / flags 三个键,此前判的 source / method
+		# 两个键不存在,from / method 恒缺失。这里列的是「调用到本节点方法上」的连接:from 取信号的
+		# 发送方(signal 键是 Signal 值),method 取 callable 的方法名(lambda / bind 出来的连接引擎
+		# 不列入 get_incoming_connections,这里遇不到;目标已释放的 callable is_valid() 为 false)。
+		if conn.get("signal") is Signal:
+			var sig: Signal = conn["signal"]
+			entry["signal"] = str(sig)
+			var emitter = sig.get_object()
+			if emitter is Node:
+				entry["from"] = _path_of(emitter)
+		if conn.get("callable") is Callable:
+			var cb: Callable = conn["callable"]
+			if cb.is_valid():
+				entry["method"] = str(cb.get_method())
 		connections.append(entry)
 	return connections
 
