@@ -343,10 +343,43 @@ describe('planRebase viewport 兜底(批2 Task1)', () => {
   });
 
   it('审查 Important 收紧:深层链断零锚孙层不被 viewport 兜底(真实父尺寸≠视口,写盘即偏移)', () => {
-    // 链断形态:非零锚根 → 非零锚一级子(锚定根,边距运行时才定)→ 零锚孙层(边距=offset
-    // 静态已知,但父尺寸不可解)。孙层若被以视口兜底求解,写盘后引擎按真实父尺寸 P 重算
-    // a×P+o ≠ 目标边距——写盘即偏移,且错误条目与正常条目在 toWrite 中不可区分。
+    // 链断形态:根自身内缩锚定(非视口形态,不继承)→ 非零锚一级子(锚定根,边距运行时才定)→
+    // 零锚孙层(边距=offset 静态已知,但父尺寸不可解)。孙层若被以视口兜底求解,写盘后引擎按
+    // 真实父尺寸 P 重算 a×P+o ≠ 目标边距——写盘即偏移,且错误条目与正常条目在 toWrite 中不可区分。
+    // (2026-12-20 之前这里的根是全锚零 offset,那时一级子也进 skip;现在视口形态的根下这条链
+    // 不断了,见下一例。)
     const chainBroken = parseAuthoredGeometry(`[gd_scene format=3]
+
+[node name="Root" type="Control"]
+anchor_left = 0.1
+anchor_top = 0.1
+anchor_right = 0.9
+anchor_bottom = 0.9
+
+[node name="AnchoredChild" type="Control" parent="."]
+anchor_right = 1.0
+anchor_bottom = 1.0
+offset_left = 20.0
+offset_top = 10.0
+
+[node name="DeepZero" type="Control" parent="AnchoredChild"]
+offset_left = 50.0
+offset_top = 30.0
+offset_right = 150.0
+offset_bottom = 80.0
+`);
+    const plan = planRebase(chainBroken, undefined, VP);
+    // 根自身内缩锚定 → 不继承:非零锚一级子(无静态目标边距)→ 诚实 skip
+    expect(plan.skippedUnresolvedParent).toContain('AnchoredChild');
+    // 零锚孙层:有静态边距但父≠根形态(真实父=AnchoredChild,尺寸≠视口)→ 不兜底,诚实 skip
+    expect(plan.skippedUnresolvedParent).toContain('AnchoredChild/DeepZero');
+    expect(plan.toWrite).toEqual([]);   // 全员诚实 skip,不产出几何错误的写盘计划
+  });
+
+  it('同一条链在视口形态的根下现在可解(2026-12-20 放开):一级子按视口、孙层按其真实父尺寸求解', () => {
+    // 根全锚零 offset = 构造尺寸即视口(几何事实,不是调用方断言):一级子的目标边距随之确定,
+    // 孙层的父尺寸也随之可解——它按父的真实尺寸求解,不是被视口直接兜底,写盘后边距不变。
+    const chain = parseAuthoredGeometry(`[gd_scene format=3]
 
 [node name="Root" type="Control"]
 anchors_preset = 15
@@ -365,12 +398,17 @@ offset_top = 30.0
 offset_right = 150.0
 offset_bottom = 80.0
 `);
-    const plan = planRebase(chainBroken, undefined, VP);
-    // 非零锚一级子:根形态但无静态目标边距(margins 无值)→ 诚实 skip
-    expect(plan.skippedUnresolvedParent).toContain('AnchoredChild');
-    // 零锚孙层:有静态边距但父≠根形态(真实父=AnchoredChild,尺寸≠视口)→ 不兜底,诚实 skip
-    expect(plan.skippedUnresolvedParent).toContain('AnchoredChild/DeepZero');
-    expect(plan.toWrite).toEqual([]);   // 全员诚实 skip,不产出几何错误的写盘计划
+    const plan = planRebase(chain, undefined, VP);
+    expect(plan.toWrite.map((e) => e.path)).toEqual(['AnchoredChild', 'AnchoredChild/DeepZero']);
+    const at = (a: number, o: number, p: number) => fr(fr(a * p) + o);  // 引擎 float32 重算的一条边
+    const ac = plan.toWrite[0]!.anchors;
+    const dz = plan.toWrite[1]!.anchors;
+    // 一级子:相对视口 960×540 的边距 {20, 10, 960, 540}
+    expect([at(ac.anchor_left, ac.offset_left, 960), at(ac.anchor_top, ac.offset_top, 540),
+      at(ac.anchor_right, ac.offset_right, 960), at(ac.anchor_bottom, ac.offset_bottom, 540)]).toEqual([20, 10, 960, 540]);
+    // 孙层:父尺寸 940×530,静态边距逐值还原
+    expect([at(dz.anchor_left, dz.offset_left, 940), at(dz.anchor_top, dz.offset_top, 530),
+      at(dz.anchor_right, dz.offset_right, 940), at(dz.anchor_bottom, dz.offset_bottom, 530)]).toEqual([50, 30, 150, 80]);
   });
 });
 
@@ -455,6 +493,101 @@ offset_bottom = 460.0
         expect(plan.skippedUnresolvedParent).toEqual(expect.arrayContaining(['BaseLayer', 'BaseLayer/Bg']));
         expect(written).toEqual([]);
       }
+    });
+  }
+});
+
+// ─── 第四轮审查 L-4(2026-12-20):空根 + viewport 下带锚点的一级子完整求解 ──────────
+// 放开前 simulate 只让「全锚零 offset」的一级子借用 viewport,带锚点或 offset 的一级子按 0×0
+// 父尺寸算出退化边距(顶栏右边 = 0、宽度塌掉;右下角按钮写出负锚点),再被 ⑤ 以视口求解落盘,
+// 其子进 skip。现在一级子不限锚点形态都按视口算边距,子树随之可解。
+describe('空根 + viewport:带锚点的一级子按视口求解,不再写坏(第四轮审查 L-4)', () => {
+  const VP = { viewport: { w: 800, h: 480 } };
+  const scene = (root: string) => parseAuthoredGeometry(`[gd_scene format=3]
+
+[node name="Root" type="Control"]
+${root}
+[node name="TopBar" type="Panel" parent="."]
+anchors_preset = 10
+anchor_right = 1.0
+offset_bottom = 40.0
+
+[node name="Title" type="Label" parent="TopBar"]
+offset_left = 12.0
+offset_top = 8.0
+offset_right = 200.0
+offset_bottom = 32.0
+
+[node name="CornerBtn" type="Button" parent="."]
+anchors_preset = 2
+anchor_left = 1.0
+anchor_top = 1.0
+anchor_right = 1.0
+anchor_bottom = 1.0
+offset_left = -96.0
+offset_top = -40.0
+
+[node name="Center" type="Panel" parent="."]
+anchors_preset = 8
+anchor_left = 0.5
+anchor_top = 0.5
+anchor_right = 0.5
+anchor_bottom = 0.5
+offset_left = -150.0
+offset_top = -100.0
+offset_right = 150.0
+offset_bottom = 100.0
+`);
+  type Anchors = {
+    anchor_left: number; anchor_right: number; anchor_top: number; anchor_bottom: number;
+    offset_left: number; offset_right: number; offset_top: number; offset_bottom: number;
+  };
+  const entry = (plan: ReturnType<typeof planRebase>, path: string): Anchors => {
+    const e = plan.toWrite.find((x) => x.path === path);
+    expect(e, `写盘计划里应有 ${path}`).toBeDefined();
+    return e!.anchors;
+  };
+  /** 引擎 float32 重算的一条边:margin = fl32(fl32(anchor·p) + offset)。 */
+  const edge = (a: number, o: number, p: number) => fr(fr(a * p) + o);
+  /** 断言四边还原出给定矩形 [left, top, right, bottom](相对节点自己的父,pw / ph 为父尺寸)。 */
+  const expectRect = (a: Anchors, pw: number, ph: number, rect: [number, number, number, number]) => {
+    expect([edge(a.anchor_left, a.offset_left, pw), edge(a.anchor_top, a.offset_top, ph),
+      edge(a.anchor_right, a.offset_right, pw), edge(a.anchor_bottom, a.offset_bottom, ph)]).toEqual(rect);
+  };
+
+  it('传 viewport → 顶栏 / 标题 / 右下角按钮 / 居中面板全部进写盘计划,且 float32 位级还原目标边距', () => {
+    const plan = planRebase(scene(''), undefined, VP);
+    // 顶栏:全宽 40 高(放开前右边被解成 anchor 0,宽度塌掉)
+    expectRect(entry(plan, 'TopBar'), 800, 480, [0, 0, 800, 40]);
+    // 顶栏有了尺寸,它的子随之可解
+    expectRect(entry(plan, 'TopBar/Title'), 800, 40, [12, 8, 200, 32]);
+    // 右下角按钮(全锚带负 offset:放开前写出负锚点)
+    const btn = entry(plan, 'CornerBtn');
+    expectRect(btn, 800, 480, [704, 440, 800, 480]);
+    expect(Math.min(btn.anchor_left, btn.anchor_top, btn.anchor_right, btn.anchor_bottom)).toBeGreaterThanOrEqual(0);
+    // 居中面板(四边 0.5 锚:400−150 / 240−100 / 400+150 / 240+100)
+    expectRect(entry(plan, 'Center'), 800, 480, [250, 140, 550, 340]);
+    expect(plan.toWrite.map((e) => e.path)).toEqual(['TopBar', 'TopBar/Title', 'CornerBtn', 'Center']);
+    expect(plan.skippedUnresolvedParent).toEqual([]);
+  });
+
+  it('不传 viewport → 与放开前相同:四个节点都诚实 skip,不产出写盘计划', () => {
+    const plan = planRebase(scene(''));
+    expect(plan.toWrite).toEqual([]);
+    expect(plan.skippedUnresolvedParent).toEqual(['TopBar', 'TopBar/Title', 'CornerBtn', 'Center']);
+  });
+
+  // 根形态条件不因放开而变:根自身内缩锚定 / 全锚带非零 offset 时真实根尺寸 ≠ 视口,以视口求解
+  // 写盘即偏移,保持诚实 skip。
+  const NON_VIEWPORT_ROOTS: Array<[string, string]> = [
+    ['根自身内缩锚 0.1..0.9', 'anchor_left = 0.1\nanchor_top = 0.1\nanchor_right = 0.9\nanchor_bottom = 0.9\n'],
+    ['根全锚带非零 offset', 'anchors_preset = 15\noffset_left = 10.0\noffset_top = 10.0\noffset_right = 10.0\noffset_bottom = 10.0\n'],
+  ];
+  for (const [label, root] of NON_VIEWPORT_ROOTS) {
+    it(`根不是视口形态「${label}」→ 传 viewport 也不继承,保持诚实 skip`, () => {
+      const plan = planRebase(scene(root), undefined, VP);
+      expect(plan.toWrite).toEqual([]);
+      expect(plan.skippedUnresolvedParent).toEqual(expect.arrayContaining(['TopBar', 'TopBar/Title', 'CornerBtn', 'Center']));
     });
   }
 });

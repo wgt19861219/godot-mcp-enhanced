@@ -22,9 +22,11 @@
 // 根非零锚且不全铺视口时(如 anchor 0.1..0.9 内缩),零锚一级子仍会被以视口求解——写盘后
 // 按根真实尺寸重算即偏移,靠 compareBaseline 0 容差门暴露(与 min-size 钳制同款暴露面,不静默)。
 // instance= 场景(子场景实例)的内部子节点不在宿主 tscn 文本节点段,不参与解析(终审 T5③)。
-// 【全锚继承(反馈 2026-11-18)】viewport 为正时,「父=根形态」的全锚(0,1,0,1)零 offset 节点在
-// 根尺寸不可解/非正时以 viewport 作父尺寸(simulate 内,判据同 planRebase ⑤)——根无布局行的
-// 场景此前会把这类节点按退化边距 {0,0,0,0} 求解成全零锚点落盘(静默错写),其子进 skip。
+// 【viewport 作父尺寸(反馈 2026-11-18;2026-12-20 放开)】viewport 为正时,「父=根形态」的一级子
+// 不限锚点形态,在根尺寸不可解/非正时以 viewport 作父尺寸(simulate 内,判据同 planRebase ⑤)。
+// 根无布局行的场景此前会把全锚零 offset 节点按退化边距 {0,0,0,0} 求解成全零锚点落盘(静默
+// 错写),带锚点或 offset 的节点按 0×0 父尺寸算出退化边距、再被以视口求解出塌掉或为负的锚点,
+// 其子都进 skip。
 // 继承的根形态条件(根 offsets 全 0 且 anchors 全 0 或全锚)覆盖两类根:①未授权自身尺寸(无布局行
 // / 显式 0×0 行)——Godot 4 的 Control 缺省 anchors/offsets 全 0,构造尺寸 0×0(不等于视口),运行时
 // 尺寸由宿主/脚本决定;②构造尺寸即视口(全锚零 offset)。对第 ① 类,继承是把调用方传入的 viewport
@@ -129,8 +131,9 @@ export interface SimMargins { l: number; t: number; r: number; b: number }  // �
 
 /** 逐节点计算边距与尺寸(引擎 float32 语义)。anchors 全 0 的节点边距 = offset
  * (0·p+o 精确),不依赖父尺寸;非零 anchor 需父尺寸,父尺寸静态不可解(如锚定场景根
- * →视口)时该节点不入表——唯一例外是「父=根形态」的全锚继承节点(simulate 的 viewport
- * 形参,见其内注释;本入口不传 viewport,行为与引入继承规则前相同)。文档序保证父先于子
+ * →视口)时该节点不入表——唯一例外是传了 viewport 时以它作父尺寸的「父=根形态」一级子
+ * (simulate 的 viewport 形参,见其内注释;本入口不传 viewport,行为与引入该规则前相同)。
+ * 文档序保证父先于子
  * (parseTscn 按出现序 push)。 */
 export function simulateMargins(parsed: AuthoredNode[]): Map<string, SimMargins> {
   return simulate(parsed).margins;
@@ -169,15 +172,14 @@ function simulate(parsed: AuthoredNode[], viewport?: { w: number; h: number }): 
       mm = { l: o.l, t: o.t, r: o.r, b: o.b };
     } else {
       let ps = n.parentPath === '' ? undefined : sizes.get(n.parentPath);
-      // 全锚继承(反馈 2026-11-18):「父=根形态」的全锚(0,1,0,1)零 offset 节点等价于铺满父——
-      // 根尺寸不可解或非正时以 viewport 作父尺寸,边距 {0,0,W,H}、尺寸 W×H,子树按文档序
-      // 随之可解(多层全锚链自然传递)。「非正」判据同 planRebase ⑤:根无布局行时上方已按零锚
+      // viewport 作父尺寸(反馈 2026-11-18;2026-12-20 由「仅全锚零 offset」放开到全部一级子):
+      // 「父=根形态」的节点在根尺寸不可解或非正时以 viewport 作父尺寸——全锚零 offset 节点边距
+      // {0,0,W,H}、尺寸 W×H(多层全锚链自然传递),带锚点或 offset 的节点按 W×H 算出真实边距。
+      // 放开前后者按 0×0 父尺寸算出退化边距(顶栏右边 = 0、宽度塌掉;右下角按钮写出负锚点),
+      // 再被 planRebase ⑤ 以视口求解落盘。「非正」判据同 planRebase ⑤:根无布局行时上方已按零锚
       // 给根写入真值的 0×0 条目,只判「有没有」会对退化边距 {0,0,0,0} 放行。不传 viewport 不触发。
       const parentUnresolved = !ps || !(ps.w > 0) || !(ps.h > 0);
-      const fullRectZeroOffset = n.parentPath === '.'
-        && a.l === 0 && a.r === 1 && a.t === 0 && a.b === 1
-        && o.l === 0 && o.r === 0 && o.t === 0 && o.b === 0;
-      if (parentUnresolved && fullRectZeroOffset && rootIsViewportForm
+      if (parentUnresolved && n.parentPath === '.' && rootIsViewportForm
         && viewport && viewport.w > 0 && viewport.h > 0) {
         ps = viewport;
       }
@@ -233,9 +235,9 @@ export interface RebasePlan {
  * opts.viewport(批2 Task1,闭环批1终审 Important#1):「父=根形态」节点(一级子;根自身
  * 零锚)父尺寸无法从 tscn 解析时的正数视口兜底——以视口为父尺寸继续既有求解。深层链断
  * 节点(父≠根)不兜底:真实父尺寸≠视口,以视口求解写盘即偏移(Task1 审查 Important 收紧)。
- * 同一个 viewport 也传给 simulate(反馈 2026-11-18):全锚(0,1,0,1)零 offset 的一级子在根尺寸
- * 不可解/非正时继承视口尺寸(头注「全锚继承」;仅限根 offsets 全 0 且 anchors 全 0 或全锚——
- * 根内缩锚定 / 全锚带非零 offset / 其他非零锚不继承,保持诚实 skip),其子树因父尺寸已解而
+ * 同一个 viewport 也传给 simulate(反馈 2026-11-18;2026-12-20 放开):一级子不限锚点形态,在根尺寸
+ * 不可解/非正时以视口作父尺寸(头注「viewport 作父尺寸」;仅限根 offsets 全 0 且 anchors 全 0 或
+ * 全锚——根内缩锚定 / 全锚带非零 offset 的根不继承,其子树保持诚实 skip),其子树因父尺寸已解而
  * 直接进求解。「深层链断不兜底」不因此放宽:根未授权自身尺寸时,viewport 是调用方对根运行时
  * 尺寸的断言(不等于时子树偏移,暴露面见头注),并非把「真实父尺寸≠视口」的链拿来求解。
  * 语义严格限定:已解析父的节点求解结果与不传 viewport 逐字节相同(求解路径零改动);
@@ -271,7 +273,8 @@ export function planRebase(
       // path='.' 零锚时父=视口,几何亦成立)且 opts.viewport 为正时,以视口为父尺寸继续
       // 既有求解(f32 感知推导同款)。深层链断节点(父≠根)即使零锚有静态边距也不兜底
       // ——真实父尺寸≠视口,以视口求解写盘即偏移(Task1 审查 Important 收紧)。非零锚
-      // 且父链断的节点目标边距本身依赖运行时(margins 无值),viewport 也救不了。
+      // 且父链断(父≠根)的节点目标边距本身依赖运行时(margins 无值),viewport 也救不了;一级子的
+      // 非零锚节点由 simulate 以视口算出边距(头注「viewport 作父尺寸」),走下面的兜底。
       const vp = opts?.viewport;
       const isRootParentForm = n.path === '.' || n.parentPath === '.';
       if (!isRootParentForm || !(vp && vp.w > 0 && vp.h > 0) || !margins.has(n.path)) {
