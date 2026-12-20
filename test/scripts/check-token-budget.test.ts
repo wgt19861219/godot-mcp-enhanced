@@ -43,7 +43,7 @@ describe('checkBudget', () => {
     // 2026-11-17 (Refero 批4 首任务) 二录校准 13000→13600/14000→14400(detail 参数+draft_path+
     // enum+2+描述扩写增量水位);批4 首任务漏改本断言(既有红),Task 3 收口补齐。见 check-token-budget.mjs 注释。
     // 2026-12-20 (第五轮审查 L-3) 三录校准 13600→14336/14400→15360(ui schema 13306B / total 14341B,
-    // 余 294B/59B;校准不瘦身,留 1KiB 级余量).阈值与本断言同一个提交改.见 check-token-budget.mjs 注释。
+    // 余 294B/59B;校准不瘦身,留 1KiB 级余量).阈值与本断言同一个提交改。见 check-token-budget.mjs 注释。
     expect(THRESHOLDS.perToolSchema.error).toBe(14336);
     expect(THRESHOLDS.perToolTotal.warn).toBe(7000);
     expect(THRESHOLDS.perToolTotal.error).toBe(15360);
