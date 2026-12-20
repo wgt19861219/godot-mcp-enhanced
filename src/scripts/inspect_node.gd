@@ -148,8 +148,10 @@ func _get_signal_connections(node: Node) -> Array:
 		var entry = {}
 		# 2026-12-20 修复:Godot 4.x 的条目只有 signal / callable / flags 三个键,此前判的 source / method
 		# 两个键不存在,from / method 恒缺失。这里列的是「调用到本节点方法上」的连接:from 取信号的
-		# 发送方(signal 键是 Signal 值),method 取 callable 的方法名(lambda / bind 出来的连接引擎
-		# 不列入 get_incoming_connections,这里遇不到;目标已释放的 callable is_valid() 为 false)。
+		# 发送方(signal 键是 Signal 值;发送方不是节点时不写,类名看 signal 字段),method 取 callable
+		# 的方法名。lambda 出来的连接引擎不列入 get_incoming_connections,这里遇不到;bind 出来的
+		# 连接会列入,method 是绑定前的方法名,绑定参数不体现(4.5.1 / 4.7.2 / 4.8 探针实测);目标
+		# 已释放的 callable is_valid() 为 false。
 		if conn.get("signal") is Signal:
 			var sig: Signal = conn["signal"]
 			entry["signal"] = str(sig)
