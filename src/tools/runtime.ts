@@ -5,7 +5,7 @@ import type { Tool } from "@modelcontextprotocol/server";
 import type { ToolContext, ToolResult } from '../types.js';
 import { maybeWrapUntrusted } from '../core/untrusted-wrap.js';
 import { textResult, errorResult } from '../types.js';
-import { appendOutput, clearOutputBuffer, killProcess, forceKillTree, acquireProcessSlot, acquireShortRunningSlot, releaseShortRunningSlot, buildBusyErrorMessage, killOrphanGodotProcesses, registerSpawnedGodotPid, unregisterSpawnedGodotPid, normalizeProjectKey, ensureSessionCapacity, getRunSessionProc, setRunSessionProc, releaseRunSessionBusy, clearRunSession, markSessionStopping, markSessionExited, setSessionStatus, listRunSessions, getSession, isPidAlive } from '../core/process-state.js';
+import { appendOutput, createOutputLineFeeder, clearOutputBuffer, killProcess, forceKillTree, acquireProcessSlot, acquireShortRunningSlot, releaseShortRunningSlot, buildBusyErrorMessage, killOrphanGodotProcesses, registerSpawnedGodotPid, unregisterSpawnedGodotPid, normalizeProjectKey, ensureSessionCapacity, getRunSessionProc, setRunSessionProc, releaseRunSessionBusy, clearRunSession, markSessionStopping, markSessionExited, setSessionStatus, listRunSessions, getSession, isPidAlive } from '../core/process-state.js';
 import { cleanDeadInstanceSecrets } from '../core/bridge-client.js';
 import type { RunSession } from '../core/process-state.js';
 import { requireProjectPath } from '../core/args-validation.js';
@@ -16,6 +16,7 @@ import { handleRecordingAction } from './recording.js';
 import { existsSync, readdirSync, writeFileSync, unlinkSync } from 'fs';
 import { tmpdir } from 'os';
 import { join } from 'path';
+import { StringDecoder } from 'string_decoder';
 import { getLogger } from '../core/logger.js';
 import type { RiskLevel } from '../core/tool-registry.js';
 // 内存治理一期 Task 4:spawn 漏斗准入(game_window/editor 档)——run_project 与 launch_editor
@@ -336,12 +337,20 @@ export async function executeRunProject(args: Record<string, unknown>, ctx: Tool
   }
   // 坑 1(设计 §4.3):输出流 handler 闭包捕获 sessionKey——活跃指针切走后
   // A 的输出继续写 A 桶,不串桶。
-  proc.stdout?.on('data', (data: Buffer) => {
-    appendOutput(data.toString().split('\n'), sessionKey);
-  });
-  proc.stderr?.on('data', (data: Buffer) => {
-    appendOutput(data.toString().split('\n'), sessionKey);
-  });
+  // 2026-12-20(第五轮审查 L-2):此前逐块 toString().split('\n') 进桶,多字节字符跨块时解成替换符,
+  // 一行被拆到两个块里会记成两行;改为按 UTF-8 字符流解码 + 按行缓冲,流结束时补送最后一行。
+  const stdoutLines = createOutputLineFeeder((line) => appendOutput([line], sessionKey));
+  const stderrLines = createOutputLineFeeder((line) => appendOutput([line], sessionKey));
+  proc.stdout?.on('data', stdoutLines.push);
+  proc.stderr?.on('data', stderrLines.push);
+  proc.stdout?.on('end', stdoutLines.flush);
+  proc.stderr?.on('end', stderrLines.flush);
+  // 快照挪移前先补送两条流里没等到换行的最后一行(重复调用无效果;补送之后迟到的输出不再入桶——
+  // 已结束的会话桶非空时 get_debug_output 读桶不读快照,迟到的零星几行会把快照挡住)。
+  const flushOutputLines = (): void => {
+    stdoutLines.flush();
+    stderrLines.flush();
+  };
 
   // Auto-stop after timeout(坑 5:守卫判断按 key)
   let autoStopTimer: ReturnType<typeof setTimeout> | undefined;
@@ -350,6 +359,7 @@ export async function executeRunProject(args: Record<string, unknown>, ctx: Tool
       if (getRunSessionProc(sessionKey) === proc) {
         releaseRunSessionBusy(sessionKey);
         markSessionStopping(p);
+        flushOutputLines();   // 2026-12-20(L-2):挪快照前补送
         void killProcess(proc);
         clearRunSession(sessionKey);
       }
@@ -358,6 +368,9 @@ export async function executeRunProject(args: Record<string, unknown>, ctx: Tool
   }
 
   proc.on('close', (code) => {
+    // 2026-12-20(L-2):close 时两条流都已关闭,没等到换行的最后一行在这里补送(流已 flush 过则无事);
+    // 须在快照挪移之前,否则最后一行进不了 lastFinishedRunOutput。
+    flushOutputLines();
     // Task 4:进程退出归还租约(守卫外——无论 proc 是否仍是桶内活跃,它退出即释放
     // 自己的租约;条件删防旧回调误删新一轮条目,releaseLease 幂等可重复)。
     releaseGameLease();
@@ -447,6 +460,7 @@ export async function executeRunProject(args: Record<string, unknown>, ctx: Tool
       if (getRunSessionProc(sessionKey) === proc) {
         markSessionStopping(p);
         releaseRunSessionBusy(sessionKey);
+        flushOutputLines();   // 2026-12-20(L-2):挪快照前补送
         void killProcess(proc);
         clearRunSession(sessionKey);
       }
@@ -552,8 +566,7 @@ function runGutProcess(
     // 头部照旧封顶,超出部分进定长尾部缓冲(汇总行必在尾部),拼接处插截断标记。
     const MAX_TAIL = 32_000;
     let tail = '';
-    const collect = (d: Buffer): void => {
-      const s = d.toString();
+    const collect = (s: string): void => {
       if (out.length < MAX_OUTPUT) {
         out += s;
       } else {
@@ -585,8 +598,12 @@ function runGutProcess(
     }
     const unregisterSpawn = () => { if (proc.pid) unregisterSpawnedGodotPid(proc.pid); };
 
-    proc.stdout?.on('data', collect);
-    proc.stderr?.on('data', collect);
+    // 2026-12-20(第五轮审查 L-2):两条流各自按 UTF-8 字符流解码(此前逐块 toString(),多字节字符跨块
+    // 时解成替换符)。残缺的字节序列不补:进程被强杀时截断的尾巴照旧丢弃。替身直接发字符串时原样接。
+    const stdoutDecoder = new StringDecoder('utf8');
+    const stderrDecoder = new StringDecoder('utf8');
+    proc.stdout?.on('data', (d: Buffer | string) => collect(typeof d === 'string' ? d : stdoutDecoder.write(d)));
+    proc.stderr?.on('data', (d: Buffer | string) => collect(typeof d === 'string' ? d : stderrDecoder.write(d)));
 
     const timer = setTimeout(() => {
       if (!settled && !proc.killed) {

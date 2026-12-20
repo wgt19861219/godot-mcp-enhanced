@@ -10,6 +10,7 @@
 import type { ChildProcess } from 'child_process';
 import { spawn } from 'child_process';
 import { resolve as pathResolve } from 'path';
+import { StringDecoder } from 'string_decoder';
 import { getLogger } from './logger.js';
 import { killOrphanGodotProcesses as cleanupOrphanProcesses, resetOrphanScanTime } from './orphan-cleanup.js';
 
@@ -650,6 +651,45 @@ export function appendOutput(lines: string[], projectKey?: string): void {
   if (s.outputBuffer.length > MAX_OUTPUT_BUFFER_SIZE) {
     s.outputBuffer = s.outputBuffer.slice(-MAX_OUTPUT_BUFFER_SIZE);
   }
+}
+
+/** 子进程输出流 → 按行回调(2026-12-20,第五轮审查 L-2)。
+ *
+ *  runtime 此前逐块 `toString().split('\n')` 进桶:多字节字符跨块时解成替换符,一行被拆到两个块里
+ *  会记成两行(报错行被截成 "SCRIPT ERROR: ...: " 一截,后半句成了普通的 print)。这里按 UTF-8 字符流
+ *  解码,攒住还没收到换行的尾巴;`flush()` 把最后一行送出去(输出以换行结尾时送出的是空串,与对
+ *  整段输出 `split('\n')` 的结果一致),之后重复 flush 或 push 都无效果。
+ *  测试替身可能直接发字符串,原样接。 */
+export function createOutputLineFeeder(onLine: (line: string) => void): { push: (d: Buffer | string) => void; flush: () => void } {
+  const decoder = new StringDecoder('utf8');
+  let pending = '';
+  let flushed = false;
+  const emitCompleteLines = (): void => {
+    let start = 0;
+    let nl = pending.indexOf('\n', start);
+    if (nl === -1) return;
+    while (nl !== -1) {
+      onLine(pending.slice(start, nl));
+      start = nl + 1;
+      nl = pending.indexOf('\n', start);
+    }
+    pending = pending.slice(start);
+  };
+  return {
+    push: (d) => {
+      if (flushed) return;
+      pending += typeof d === 'string' ? d : decoder.write(d);
+      emitCompleteLines();
+    },
+    flush: () => {
+      if (flushed) return;
+      flushed = true;
+      pending += decoder.end();
+      emitCompleteLines();
+      onLine(pending);
+      pending = '';
+    },
+  };
 }
 
 export function clearOutputBuffer(projectKey?: string): void {

@@ -469,6 +469,35 @@ describe('runtime handleTool — get_debug_output', () => {
     const parsed = JSON.parse(stripEnvelope(text));
     expect(Array.isArray(parsed.prints)).toBe(true);
   });
+
+  it('多字节字符被拆到两个块里仍是原字(2026-12-20 第五轮审查 L-2)', async () => {
+    const proc = mockProc();
+    setupSpawnMock(proc);
+    const ctx = createMockCtx();
+    await handleTool('runtime', { action: 'run_project', project_path: '/fake/project' }, ctx);
+    const bytes = Buffer.from('Godot Engine 中文输出\n');
+    const cut = bytes.indexOf(Buffer.from('中')) + 1;   // 「中」的第 1、2 个字节之间
+    proc.stdout.emit('data', bytes.subarray(0, cut));
+    proc.stdout.emit('data', bytes.subarray(cut));
+
+    const result = await handleTool('runtime', { action: 'get_debug_output' }, ctx);
+    const text = JSON.stringify(JSON.parse(stripEnvelope(result.content[0].text)));
+    expect(text).toContain('Godot Engine 中文输出');
+    expect(text).not.toContain('�');
+  });
+
+  it('一行被拆到两个块里仍记成一行(2026-12-20 第五轮审查 L-2)', async () => {
+    const proc = mockProc();
+    setupSpawnMock(proc);
+    const ctx = createMockCtx();
+    await handleTool('runtime', { action: 'run_project', project_path: '/fake/project' }, ctx);
+    proc.stdout.emit('data', Buffer.from('SCRIPT ERROR: Parse Error: '));
+    proc.stdout.emit('data', Buffer.from('unexpected token\n'));
+
+    const result = await handleTool('runtime', { action: 'get_debug_output' }, ctx);
+    const parsed = JSON.parse(stripEnvelope(result.content[0].text));
+    expect(JSON.stringify(parsed)).toContain('SCRIPT ERROR: Parse Error: unexpected token');
+  });
 });
 
 // ─── handleTool — run_tests ─────────────────────────────────────────────────
@@ -583,6 +612,23 @@ describe('runtime handleTool — run_tests', () => {
     expect(failed.tests_run).toBe(12);
     expect(failed.tests_failed).toBe(2);
     expect(failed.verdict).toBe('failed');
+  });
+
+  it('raw_output 里被拆到两个块里的多字节字符仍是原字(2026-12-20 第五轮审查 L-2)', async () => {
+    const proc = mockProc();
+    setupSpawnMock(proc);
+    const rp = handleTool('runtime', { action: 'run_tests', project_path: '/fake/project' }, createMockCtx());
+    process.nextTick(() => {
+      const bytes = Buffer.from('Totals\n------\nTests                 3\n失败用例: 中文断言消息\n');
+      const cut = bytes.indexOf(Buffer.from('中')) + 2;   // 「中」的第 2、3 个字节之间
+      proc.stdout.emit('data', bytes.subarray(0, cut));
+      proc.stdout.emit('data', bytes.subarray(cut));
+      proc.emit('close', 1);
+    });
+    const parsed = JSON.parse((await rp).content[0].text);
+    expect(parsed.tests_run).toBe(3);
+    expect(parsed.raw_output).toContain('失败用例: 中文断言消息');
+    expect(parsed.raw_output).not.toContain('�');
   });
 
   it('GUT 9.7 格式带 ANSI 色码也能解析(输出实含 \\x1b[33m 等)', async () => {
@@ -1177,6 +1223,27 @@ describe('run_project — preview 模式', () => {
     }
   });
 
+  it('超时自动停:挪快照前补送没等到换行的最后一行,迟到的输出不再入桶(2026-12-20 第五轮审查 L-2)', async () => {
+    vi.useFakeTimers();
+    try {
+      const procA = mockProc();
+      setupSpawnMock(procA);
+      const ctx = createMockCtx();
+      await handleTool('runtime', { action: 'run_project', project_path: '/p', timeout: 5 }, ctx);
+      procA.stdout.emit('data', Buffer.from('SCRIPT ERROR: boom'));   // 还没收到换行
+      vi.advanceTimersByTime(6000);
+      procA.stdout.emit('data', Buffer.from('late line after kill\n'));   // 杀下去到退出之间迟到的输出
+
+      const r = await handleTool('runtime', { action: 'get_debug_output' }, ctx);
+      const parsed = JSON.parse(stripEnvelope(resultText(r)));
+      expect(parsed.source).toBe('last_finished_run');
+      expect(JSON.stringify(parsed)).toContain('SCRIPT ERROR: boom');
+      expect(JSON.stringify(parsed)).not.toContain('late line after kill');
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it('preview=true 返回消息含预览语义且不含 timeout 秒数', async () => {
     setupSpawnMock(mockProc());
     const ctx = createMockCtx();
@@ -1284,7 +1351,8 @@ describe('run_project — per-project 分桶(设计 §4.3/§7)', () => {
     await handleTool('runtime', { action: 'run_project', project_path: '/pB', timeout: 0 }, ctx);
 
     // B run(活跃切走)后,procA 的 stdout 数据进 A 桶(闭包 sessionKey,不读活跃指针)
-    procA.stdout.emit('data', Buffer.from('A-log-line'));
+    // 输出按行缓冲(2026-12-20):没收到换行的尾巴要等流结束或进程 close 才进桶,这里发完整的一行
+    procA.stdout.emit('data', Buffer.from('A-log-line\n'));
     expect(getSession('/pA').outputBuffer).toContain('A-log-line');
     expect(getSession('/pB').outputBuffer).not.toContain('A-log-line');
   });
