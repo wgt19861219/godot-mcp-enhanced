@@ -252,7 +252,7 @@ export async function handleTool(name: string, args: Record<string, unknown>, ct
       const ir = runAdb(adb, [...serialArgs, 'install', '-r', apkAbs]);
       if (ir.notFound) return opsErrorResult(ERROR_CODES.ADB_NOT_FOUND, 'adb not found.', { suggestion: 'Set ANDROID_ADB or install platform-tools.' });
       if (ir.exitCode !== 0) {
-        return opsErrorResult(ERROR_CODES.INSTALL_FAILED, ir.stdout || `adb install exit ${ir.exitCode}`, {
+        return opsErrorResult(ERROR_CODES.INSTALL_FAILED, adbFailureMessage('adb install', ir), {
           suggestion: 'Install failed. Check device storage, signature, or uninstall the old version first.',
         });
       }
@@ -265,7 +265,7 @@ export async function handleTool(name: string, args: Record<string, unknown>, ct
           });
         }
         const lr = runAdb(adb, [...serialArgs, 'shell', 'monkey', '-p', preset.packageName, '-c', 'android.intent.category.LAUNCHER', '1']);
-        if (lr.exitCode !== 0) return opsErrorResult(ERROR_CODES.LAUNCH_FAILED, lr.stdout || `adb shell exit ${lr.exitCode}`);
+        if (lr.exitCode !== 0) return opsErrorResult(ERROR_CODES.LAUNCH_FAILED, adbFailureMessage('adb shell', lr));
       }
 
       return textResult(JSON.stringify({
@@ -319,7 +319,8 @@ export async function handleTool(name: string, args: Record<string, unknown>, ct
       // 所以先查设备列表,目标设备不在就不调 logcat。
       const dr = runAdb(adb, ['devices', '-l']);
       if (dr.notFound) return opsErrorResult(ERROR_CODES.ADB_NOT_FOUND, 'adb not found.', { suggestion: 'Set ANDROID_ADB or install platform-tools.' });
-      if (dr.exitCode !== 0) return opsErrorResult(ERROR_CODES.LOGCAT_FAILED, adbFailureMessage('adb devices', dr));
+      // 预检查自身没跑成(adb 超时 / 非零退出)是 adb 调用失败,与 list_devices 同码
+      if (dr.exitCode !== 0) return opsErrorResult(ERROR_CODES.ADB_FAILED, adbFailureMessage('adb devices', dr));
       const devices = parseDevices(dr.stdout);
       // 只看目标设备:指定了序列号就是那一台,否则是全部已连接的
       const listed = deviceSerial ? devices.filter((d) => d.serial === deviceSerial) : devices;

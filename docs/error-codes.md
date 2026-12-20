@@ -66,6 +66,16 @@
 | SPAWN_FAILED | internal | false | Godot 进程 spawn 失败（二进制缺失/文件锁） | 检查 GODOT_PATH/清残留进程 |
 | MEM_BUDGET_EXCEEDED | resource | false | 进程超内存预算被看门狗终止（消息附峰值/声明档位/上调指引） | 合法重负载按指引调 `GODOT_MCP_DECLARED_MB_<KIND>` 上调档位后重跑；非合法负载先拆小任务 |
 | GODOT_NOT_FOUND | internal | false | 找不到 Godot 二进制（设 GODOT_PATH 或安装） | 设置 GODOT_PATH 后重启 MCP server |
+| ADB_NOT_FOUND | internal | false | 找不到 adb（设 ANDROID_ADB 或安装 Android platform-tools） | 安装 Android platform-tools 或设 ANDROID_ADB 后重试 |
+| NO_DEVICES | connection | false | 没有已连接的 Android 设备（或指定的序列号不在设备列表） | 连接设备（开启 USB 调试）或启动模拟器；指定序列号时先用 `android list_devices` 核对 |
+| ADB_FAILED | internal | false | adb 调用失败（非零退出或超时） | 按报文里带出的 adb 报错处理（如 `adb start-server`），再重试 |
+| NO_ANDROID_PRESET | validation | false | `export_presets.cfg` 里找不到指定的 Android 导出预设 | 在 Godot 导出面板建 Android 预设，或改 preset_name |
+| EXPORT_FAILED | internal | false | Godot 导出 Android 包失败（模板缺失 / 导出报错 / APK 未生成） | 安装对应版本的 Android 导出模板；按 stderr 修导出配置 |
+| INSTALL_FAILED | internal | false | `adb install` 失败（存储 / 签名 / 旧版本未卸载） | 清出存储、卸载旧版本或对齐签名后重试 |
+| LAUNCH_FAILED | validation | false | 应用启动被拒（包名非法或 `adb shell` 报错） | 修正导出预设里的 package/name；核对设备已授权 |
+| VERSION_DETECT_FAILED | internal | false | Godot 版本检测失败（`godot --version` 报错） | 设 GODOT_PATH 指向可用的 Godot 后重试 |
+| TEMPLATE_MISSING | internal | false | Android 导出模板缺失（与当前 Godot 版本不匹配） | 在 Godot 编辑器里安装当前版本的 Android 导出模板 |
+| LOGCAT_FAILED | internal | false | `adb logcat` 失败（设备未就绪 / 超时 / 序列号非法） | 解锁并授权设备、改用合法序列号后重试 |
 | EDIT_REVERTED | validation | false | edit_script 内容守卫失败已回滚（读最新内容后重做） | 重新 read_script 后基于最新内容再编辑 |
 | EDITOR_SCENE_OPEN | guard | false | headless 改盘与编辑器打开场景冲突（需 Reload 后重做） | 编辑器内 Reload 场景或关闭后重试 |
 | AUDIT_WRITE_FAILED | internal | false | 审计日志写入失败 | 检查磁盘/权限后重试 |

@@ -182,6 +182,33 @@ describe('android deploy', () => {
     await handleTool('android', { action: 'deploy', project_path: '/fake/p', launch: false }, ctx as any);
     expect(spawnGodot).toHaveBeenCalledWith(expect.anything(), expect.arrayContaining(['--export-debug', 'Android']), expect.anything());
   });
+
+  it('adb install 失败且报错只写在 stderr → INSTALL_FAILED,文案带上 adb 的报错', async () => {
+    readFileSyncMock.mockReturnValue(CFG);
+    vi.mocked(spawnGodot).mockResolvedValue({ stdout: '', stderr: '', output: '', exitCode: 0, timedOut: false });
+    // 设备存储满 / 签名不一致时 adb 把 Failure [...] 写在 stderr,stdout 可能是空的
+    mockExec.mockImplementation(() => { throw Object.assign(new Error('adb install'), { status: 1, stdout: '', stderr: 'Failure [INSTALL_FAILED_INSUFFICIENT_STORAGE]\n' }); });
+    const ctx = { findGodot: async () => '/fake/godot', projectDir: '/fake/p' } as unknown as Parameters<typeof handleTool>[2];
+    const result = await handleTool('android', { action: 'deploy', project_path: '/fake/p', launch: false }, ctx);
+    const parsed = JSON.parse(result!.content[0].text);
+    expect(parsed.error_code).toBe('INSTALL_FAILED');
+    expect(parsed.error).toContain('INSTALL_FAILED_INSUFFICIENT_STORAGE');
+  });
+
+  it('launch 失败且报错只写在 stderr → LAUNCH_FAILED,文案带上 adb 的报错', async () => {
+    readFileSyncMock.mockReturnValue(CFG);
+    vi.mocked(spawnGodot).mockResolvedValue({ stdout: '', stderr: '', output: '', exitCode: 0, timedOut: false });
+    // 安装成功、启动时设备掉线:adb 把 error: device offline 写在 stderr
+    mockExec.mockImplementation((_adb: string, args: string[]) => {
+      if (args.includes('install')) return 'Success';
+      throw Object.assign(new Error('adb shell'), { status: 1, stdout: '', stderr: 'error: device offline\n' });
+    });
+    const ctx = { findGodot: async () => '/fake/godot', projectDir: '/fake/p' } as unknown as Parameters<typeof handleTool>[2];
+    const result = await handleTool('android', { action: 'deploy', project_path: '/fake/p' }, ctx);
+    const parsed = JSON.parse(result!.content[0].text);
+    expect(parsed.error_code).toBe('LAUNCH_FAILED');
+    expect(parsed.error).toContain('device offline');
+  });
 });
 
 describe('android check_template', () => {
@@ -271,12 +298,22 @@ describe('android logcat', () => {
     expect(mockExec).toHaveBeenCalledTimes(1);
   });
 
-  it('预检查设备列表时 adb 超时 → LOGCAT_FAILED,不调 logcat', async () => {
+  it('预检查设备列表时 adb 超时 → ADB_FAILED(与 list_devices 同码),不调 logcat', async () => {
     mockExec.mockImplementation(() => { throw Object.assign(new Error('spawnSync adb ETIMEDOUT'), { code: 'ETIMEDOUT' }); });
     const result = await handleTool('android', { action: 'logcat', project_path: '/fake/p' }, makeCtx());
     const parsed = JSON.parse(result!.content[0].text);
-    expect(parsed.error_code).toBe('LOGCAT_FAILED');
+    expect(parsed.error_code).toBe('ADB_FAILED');
     expect(parsed.error).toContain('adb devices timed out');
+    expect(mockExec).toHaveBeenCalledTimes(1);
+  });
+
+  it('预检查设备列表时 adb 非零退出 → ADB_FAILED,带上 adb 的报错,不调 logcat', async () => {
+    // daemon 起不来时 adb 把 error: cannot connect to daemon 写在 stderr
+    mockExec.mockImplementation(() => { throw Object.assign(new Error('adb devices'), { status: 1, stdout: '', stderr: 'error: cannot connect to daemon\n' }); });
+    const result = await handleTool('android', { action: 'logcat', project_path: '/fake/p' }, makeCtx());
+    const parsed = JSON.parse(result!.content[0].text);
+    expect(parsed.error_code).toBe('ADB_FAILED');
+    expect(parsed.error).toContain('cannot connect to daemon');
     expect(mockExec).toHaveBeenCalledTimes(1);
   });
 

@@ -92,6 +92,18 @@ export const ERROR_CODES: Readonly<Record<string, ErrorCodeSpec>> = {
   // 须先调 GODOT_MCP_DECLARED_MB_<KIND> 上调声明档位(报文自带指引)。
   MEM_BUDGET_EXCEEDED:      { retryable: false, category: 'resource',   meaning: '进程超内存预算被看门狗终止' },
   GODOT_NOT_FOUND:          { retryable: false, category: 'internal',   meaning: '找不到 Godot 二进制(设 GODOT_PATH 或安装)' },
+  // android 工具一族(2026-12-20 收编):此前整族未登记,运行时每码 warn 一行并落兜底 retryable:false。
+  // 都是外部工具(adb / godot 导出)的确定性失败——先按报文 suggestion 处理环境,原样重试必再失败。
+  ADB_NOT_FOUND:            { retryable: false, category: 'internal',   meaning: '找不到 adb(设 ANDROID_ADB 或安装 Android platform-tools)' },
+  NO_DEVICES:               { retryable: false, category: 'connection', meaning: '没有已连接的 Android 设备(或指定的序列号不在设备列表)' },
+  ADB_FAILED:               { retryable: false, category: 'internal',   meaning: 'adb 调用失败(非零退出或超时)' },
+  NO_ANDROID_PRESET:        { retryable: false, category: 'validation', meaning: 'export_presets.cfg 里找不到指定的 Android 导出预设' },
+  EXPORT_FAILED:            { retryable: false, category: 'internal',   meaning: 'Godot 导出 Android 包失败(模板缺失 / 导出报错 / APK 未生成)' },
+  INSTALL_FAILED:           { retryable: false, category: 'internal',   meaning: 'adb install 失败(存储 / 签名 / 旧版本未卸载)' },
+  LAUNCH_FAILED:            { retryable: false, category: 'validation', meaning: '应用启动被拒(包名非法或 adb shell 报错)' },
+  VERSION_DETECT_FAILED:    { retryable: false, category: 'internal',   meaning: 'Godot 版本检测失败(godot --version 报错)' },
+  TEMPLATE_MISSING:         { retryable: false, category: 'internal',   meaning: 'Android 导出模板缺失(与当前 Godot 版本不匹配)' },
+  LOGCAT_FAILED:            { retryable: false, category: 'internal',   meaning: 'adb logcat 失败(设备未就绪 / 超时 / 序列号非法)' },
   EDIT_REVERTED:            { retryable: false, category: 'validation', meaning: 'edit_script 内容守卫失败已回滚(读最新内容后重做)' },
   EDITOR_SCENE_OPEN:        { retryable: false, category: 'guard',      meaning: 'headless 改盘与编辑器打开场景冲突(需 Reload 后重做)' },
   AUDIT_WRITE_FAILED:       { retryable: false, category: 'internal',   meaning: '审计日志写入失败' },
