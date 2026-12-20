@@ -51,7 +51,7 @@
 - **未定**：真实运行里是哪个外部进程造成目录项残留（杀软扫描、索引器是常见嫌疑，未能复现）
 - **修复**：commit `b8a8f0a2`——`maxRetries: 5, retryDelay: 100`（线性退避，合计 1.5s，只在被干扰时才等）。实验里干扰一停即删成功（约 0.9s）
 - **同类暴露面（未修，已登记待立项）**：全仓调用 `tmpdir()` 的测试文件 161 个（`grep -rlE 'tmpdir\(\)' test/ --include=*.ts --include=*.js | wc -l`），其中带删除重试的只有本文件（`grep -rlE 'maxRetries|retryDelay' test/`）；`test/cli/clients/cursor.test.ts` 有一段自制重试循环，重试之间没有等待。且这些目录都落在 C 盘系统临时目录，与「测试数据放项目目录内」的约定不一致
-- **复发记录**：（修复后暂无）
+- **复发记录**：2026-12-20 21:17，同类暴露面第一次实际触发，在另一个文件——`test/game-templates.test.ts:131`（「init --template 落地四件套」用例末尾的 `rmSync(sandbox, { recursive: true, force: true })`，沙箱前缀 `gme-init-`）。全量（Godot 4.7.2，默认并行，起跑时负载 5%）1 条失败 / 8630 通过 / 104 跳过，报错文字与首见相同（`ENOTEMPTY, Directory not empty`，目录 `gme-init-IbYMhb`）；用例里的断言都通过，失败在收尾的删除上；单跑该文件 16 条通过。同机当时另有两个会话在跑不到 1 分钟的 GUT 短跑，是否相关没有核实。沙箱目录 `gme-init-IbYMhb` 因此留在系统临时目录（删除抛错后没有第二次清理）。未修：这个文件没有删除重试，属于上面登记的同类的暴露面。
 
 ## FLAKY-005 · B2「DISABLE 下不得起监听」全局探测 9081 端口，受并发 e2e 干扰（已修复）
 
