@@ -22,7 +22,7 @@
 
 ## 审查方认可的地方（要点）
 
-- Bridge 解码（`0b36d432`）：五个收包处理器全部由 `Buffer` 改字符串，`src` 里没有漏改的同族路径（`dap.ts` 整帧转换、`function-profiler.ts` 按字节块索引、`EditorConnection.ts` 走 `ws` 完整消息，都不存在跨块解码的缺陷）；`setEncoding` 在 `createConnection` 的同一个 tick 里设置，早到的数据不会赶在设置前投递。新测试在第一个汉字的第 1、2 字节之间拆两段，修复前必红；整行到达那条是对照组。〔订正 2026-12-20（第五轮全维度审查 L-2）：上面「`src` 里没有漏改的同族路径」只对收包路径成立——括号里列的三处都是 socket 一侧的消费者，进程输出路径当时没有搜。`src/tools/runtime.ts` 里游戏进程的输出（逐块 `toString().split('\n')` 进输出桶）与 `run_tests` 单进程路径的输出收集、`src/core/orphan-cleanup.ts` 的扫描输出都还是逐块解码，其中前两处有实际影响（第三处的 stdout 只有 PID 数字）。已在后续提交 `06e419b0`、`92e44667` 修掉，说明见 CHANGELOG 的 [Unreleased]。〕
+- Bridge 解码（`0b36d432`）：五个收包处理器全部由 `Buffer` 改字符串，`src` 里没有漏改的同族路径（`dap.ts` 整帧转换、`function-profiler.ts` 按字节块索引、`EditorConnection.ts` 走 `ws` 完整消息，都不存在跨块解码的缺陷）；`setEncoding` 在 `createConnection` 的同一个 tick 里设置，早到的数据不会赶在设置前投递。新测试在第一个汉字的第 1、2 字节之间拆两段，修复前必红；整行到达那条是对照组。〔订正 2026-12-20（第五轮全维度审查 L-2）：上面「`src` 里没有漏改的同族路径」只对收包路径成立——括号里列的三处都是 socket 一侧的消费者，进程输出路径当时没有搜。`src/tools/runtime.ts` 里游戏进程的输出（逐块 `toString().split('\n')` 进输出桶）与 `run_tests` 单进程路径的输出收集、`src/core/orphan-cleanup.ts` 的扫描输出都还是逐块解码，其中前两处有实际影响（第三处的清理结果只认纯数字的 PID 行，不受跨块解码影响）。已在后续提交 `06e419b0`、`92e44667` 修掉，说明见 CHANGELOG 的 [Unreleased]。〕
 - 插件退出告警（`726e1e58`）：`cleanup()` 的唯一调用链在 `_exit_tree` 里，出树时跳过断开与旧行为等价（旧代码此时 `get_tree()` 同样是 null，只是多报一条错误）；节点随后 `queue_free`，对象销毁时自动断连，没有信号泄漏。
 - `solve_from_current`（`e87b89e3`）：四个节点的期望值手算逐一核对（含 float32 重算口径）全部正确；「锚点不小于 0」的断言正钉住旧代码写出负锚点的缺陷。`simulateMargins`（不传 `viewport` 的入口）、深层链断节点、根内缩锚定与全锚带非零 offset 两种形态都不受影响；`planRebase` 第 5 步的代码没动。被改夹具的那条既有用例原意保住了，另立的正例期望值核对无误。
 - `android`（`160c331a`）：三个失败分支的错误码与文案自洽；`docs/error-codes.md` 的 10 行与 `src/core/error-codes.ts` 逐条对过。测试断言的是 stderr 内容透出，不是自证。
