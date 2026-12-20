@@ -21,6 +21,7 @@
 
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { EventEmitter } from 'events';
+import { StringDecoder } from 'string_decoder';
 
 const { mockCreate, mockExists, mockRead, mockLstat, mockChmod, mockExec, mockReaddir } = vi.hoisted(() => ({
   mockCreate: vi.fn(),
@@ -62,10 +63,33 @@ import type { ChildProcess } from 'node:child_process';
 
 // ===== helpers =====
 
+/** 造假 socket:EventEmitter 加 setEncoding(2026-12-20)。bridge-client 在建连回调里调
+ *  sock.setEncoding('utf8') 按字符流收包,假 socket 没有这个方法时整条连接路径都会落到
+ *  BRIDGE_ERROR。这里的 setEncoding 用真的 StringDecoder 解码:调用之后 emit('data', Buffer)
+ *  发出去的是字符串,与真实 net.Socket 一致。destroy / writable 等成员由各用例照旧自己赋值。 */
+type EncodableSocket = EventEmitter & { setEncoding(encoding: BufferEncoding): EventEmitter };
+
+function mockSocket(): EventEmitter {
+  const sock = new EventEmitter() as EncodableSocket;
+  let decoder: StringDecoder | undefined;
+  const emit = sock.emit.bind(sock);
+  sock.emit = (event: string | symbol, ...args: unknown[]): boolean => {
+    if (event === 'data' && decoder && typeof args[0] !== 'string') {
+      return emit(event, decoder.write(args[0] as Buffer), ...args.slice(1));
+    }
+    return emit(event, ...args);
+  };
+  sock.setEncoding = (encoding: BufferEncoding): EventEmitter => {
+    decoder = new StringDecoder(encoding);
+    return sock;
+  };
+  return sock;
+}
+
 /** mock socket:auth 请求(id=0)回 authenticated:true;method 请求(id≥1)按 kind 回 error/result。
  *  对应 game-bridge.ts :140 createConnection connectListener + :141 auth id=0 + :246 method id≥1。 */
 function bridgeSocket(kind: 'error' | 'result'): EventEmitter {
-  const sock = new EventEmitter();
+  const sock = mockSocket();
   (sock as any).write = vi.fn((data: string) => {
     let req: { id?: number };
     try { req = JSON.parse(data); } catch { return; }
@@ -89,7 +113,7 @@ type ResultSocket = EventEmitter & { write: (data: string) => void; destroy: () 
 /** 同 bridgeSocket 的 result 形态,但 method 请求的 result 换成入参(ping 夹具:带 ownerPid 的
  *  响应,验证 annotatePingOwner 接线)。 */
 function resultSocket(result: unknown): EventEmitter {
-  const sock = new EventEmitter() as ResultSocket;
+  const sock = mockSocket() as ResultSocket;
   sock.write = vi.fn((data: string) => {
     let req: { id?: number };
     try { req = JSON.parse(data); } catch { return; }
@@ -117,7 +141,7 @@ function setupBridgeSocket(kind: 'error' | 'result'): void {
 
 /** isBridgeReady:模拟 bridge 立即 auth 成功的 socket。 */
 function authSuccessSocket(): EventEmitter {
-  const sock = new EventEmitter();
+  const sock = mockSocket();
   (sock as any).write = vi.fn();
   (sock as any).destroy = vi.fn();
   queueMicrotask(() => sock.emit('data', Buffer.from(JSON.stringify({ id: 0, result: { authenticated: true } }) + '\n')));
@@ -125,7 +149,7 @@ function authSuccessSocket(): EventEmitter {
 }
 /** isBridgeReady:永不发 auth 成功(卡住,触发 timeout)。 */
 function stuckSocket(): EventEmitter {
-  const sock = new EventEmitter();
+  const sock = mockSocket();
   (sock as any).write = vi.fn();
   (sock as any).destroy = vi.fn();
   return sock;
@@ -193,7 +217,7 @@ describe('game-bridge error & path validation', () => {
       // sock 连接后 emit 非 ECONNREFUSED 错误 → _doConnect :193 reject('Bridge connection error: ...')
       // → bridgeAction reject → handleTool catch(:732) → msg 非 ECONNREFUSED → :739 opsErrorResult
       mockCreate.mockImplementation((_opts: unknown, cb?: () => void) => {
-        const sock = new EventEmitter();
+        const sock = mockSocket();
         (sock as any).write = vi.fn();
         (sock as any).destroy = vi.fn();
         queueMicrotask(() => {
@@ -215,7 +239,7 @@ describe('game-bridge error & path validation', () => {
       // emit 带 code 的 ECONNREFUSED → _doConnect :195 按 err.code 分流 → BridgeNotConnectedError
       // → 外层 catch :733 instanceof → opsErrorResult(BRIDGE_NOT_CONNECTED, suggestion)
       mockCreate.mockImplementation((_opts: unknown, cb?: () => void) => {
-        const sock = new EventEmitter();
+        const sock = mockSocket();
         (sock as any).write = vi.fn();
         (sock as any).destroy = vi.fn();
         queueMicrotask(() => {
@@ -262,7 +286,7 @@ describe('game-bridge error & path validation', () => {
       // bridge 接受连接但不回 auth → _doConnect auth timer → BridgeNotConnectedError
       mockRead.mockReturnValue('test-secret');
       mockCreate.mockImplementation((_opts: unknown, cb?: () => void) => {
-        const sock = new EventEmitter();
+        const sock = mockSocket();
         (sock as any).write = vi.fn();  // 接受 auth write 不回
         (sock as any).destroy = vi.fn();
         queueMicrotask(() => { if (typeof cb === 'function') cb(); });
@@ -281,7 +305,7 @@ describe('game-bridge error & path validation', () => {
       // auth 成功但 method 请求不响应 → sendToBridge :255 timer → BridgeTimeoutError
       mockRead.mockReturnValue('test-secret');
       mockCreate.mockImplementation((_opts: unknown, cb?: () => void) => {
-        const sock = new EventEmitter();
+        const sock = mockSocket();
         (sock as any).write = vi.fn((data: string) => {
           let req: { id?: number };
           try { req = JSON.parse(data); } catch { return; }
@@ -321,7 +345,7 @@ describe('game-bridge error & path validation', () => {
 
     /** 可配置 auth 响应的 mock socket,记录全部 write 载荷供 requestId 断言 */
     function recordingSocket(authResult: Record<string, unknown>): { sock: EventEmitter; writes: string[] } {
-      const sock = new EventEmitter();
+      const sock = mockSocket();
       const writes: string[] = [];
       (sock as any).write = vi.fn((data: string) => {
         writes.push(data);
@@ -425,7 +449,7 @@ describe('game-bridge error & path validation', () => {
     it('game_write 超时 → outcomeUnknown 结构化错误(request_id + 幂等版 retry_guidance)', async () => {
       // auth 带 idempotent-v1 能力;method 请求不响应 → timeout
       mockCreate.mockImplementation((_opts: unknown, cb?: () => void) => {
-        const sock = new EventEmitter();
+        const sock = mockSocket();
         (sock as any).write = vi.fn((data: string) => {
           let req: { id?: number };
           try { req = JSON.parse(data); } catch { return; }
@@ -464,7 +488,7 @@ describe('game-bridge error & path validation', () => {
     it('game_write 超时且 bridge 无幂等能力 → retry_guidance 如实降级(先核实再重试)', async () => {
       // auth 无 capabilities(旧 GD 形态);method 不响应
       mockCreate.mockImplementation((_opts: unknown, cb?: () => void) => {
-        const sock = new EventEmitter();
+        const sock = mockSocket();
         (sock as any).write = vi.fn((data: string) => {
           let req: { id?: number };
           try { req = JSON.parse(data); } catch { return; }
@@ -559,7 +583,7 @@ describe('game-bridge error & path validation', () => {
     // 证明此路径脆弱。本测试守护并发不变量:push 消息(无 id)不误 resolve pending request,
     // response 消息(有 id)不被 push handler 消费。
     it('push 消息先到、response 后到:push handler 被调 + sendToBridge 正确 resolve,不互相消费', async () => {
-      const sock = new EventEmitter();
+      const sock = mockSocket();
       (sock as any).write = vi.fn((data: string) => {
         let req: { id?: number };
         try { req = JSON.parse(data); } catch { return; }
@@ -609,7 +633,7 @@ describe('game-bridge error & path validation', () => {
     // 粘包(push + response 同 chunk)已由 P3-6(:277)覆盖;本块聚焦分片(单 JSON 拆多 chunk)。
     it('response JSON 拆 3 chunk emit 仍正确 resolve(buffer 等末尾 \\n 才 parse)', async () => {
       const authResp = JSON.stringify({ id: 0, result: { authenticated: true } }) + '\n';
-      const sock = new EventEmitter();
+      const sock = mockSocket();
       (sock as any).write = vi.fn((data: string) => {
         const req = JSON.parse(data);
         if (req.id === 0) {
@@ -647,7 +671,7 @@ describe('game-bridge error & path validation', () => {
       let createCount = 0;
       mockCreate.mockImplementation((_opts: unknown, cb?: () => void) => {
         createCount++;
-        const sock = new EventEmitter();
+        const sock = mockSocket();
         (sock as any).write = vi.fn((data: string) => {
           let req: { id?: number };
           try { req = JSON.parse(data); } catch { return; }
@@ -785,7 +809,7 @@ describe('isBridgeReady', () => {
   // 占端口进程无需响应即可收割。改 auth_begin CR 探测后:合法 challenge 才发
   // HMAC proof,secret 永不出现在任何 socket write。
   it('R2-core: CR 握手(auth_begin→challenge→auth_proof)→ ready,secret 不出现在任何 write', async () => {
-    const sock = new EventEmitter();
+    const sock = mockSocket();
     const writes: string[] = [];
     (sock as any).write = vi.fn((data: string) => {
       writes.push(data);
@@ -873,7 +897,7 @@ describe('P1-3: bridge 连接状态机 characterization（change_scene 断连基
 
   it('CS-3: timeout 后 socket invalidate，下次 sendToBridge 自动重连（change_scene 卡主线程基线）', async () => {
     // 模拟卡住的 bridge：连接成功但 method 请求永不响应（模拟 change_scene 卡主线程）
-    const stuckMethodSock = new EventEmitter();
+    const stuckMethodSock = mockSocket();
     (stuckMethodSock as any).write = vi.fn((data: string) => {
       let req: { id?: number };
       try { req = JSON.parse(data); } catch { return; }
@@ -911,7 +935,7 @@ describe('P1-3: bridge 连接状态机 characterization（change_scene 断连基
   it('CS-4: 并发请求串行化（_sendLock 链），不并发使用 socket', async () => {
     // 两个几乎同时的请求应串行执行，不并发 write 到同一 socket
     const writtenIds: number[] = [];
-    const slowSock = new EventEmitter();
+    const slowSock = mockSocket();
     (slowSock as any).write = vi.fn((data: string) => {
       let req: { id?: number };
       try { req = JSON.parse(data); } catch { return; }
@@ -950,7 +974,7 @@ describe('G-1: 订阅断线恢复(登记表 + 重连重发 + keepalive)', () => 
   /** 记录型 mock socket:响应所有请求(auth id=0 / method id≥1),writes 记录 method 请求 */
   function recordingBridgeSocket(): { sock: EventEmitter; writes: Array<{ id: number; method: string; params: Record<string, unknown> }> } {
     const writes: Array<{ id: number; method: string; params: Record<string, unknown> }> = [];
-    const sock = new EventEmitter();
+    const sock = mockSocket();
     (sock as any).write = vi.fn((data: string) => {
       let req: { id?: number; method?: string; params?: Record<string, unknown> };
       try { req = JSON.parse(data); } catch { return; }
@@ -1153,7 +1177,7 @@ describe('P3-2R: setBridgeProjectDir in-flight warn 守护', () => {
     });
 
     // mock socket(防 sendToBridge 真连失败;_sendLock 在 sendToBridge 入口 :422 就 pending)
-    const sock = new EventEmitter();
+    const sock = mockSocket();
     (sock as any).write = vi.fn();
     (sock as any).destroy = vi.fn();
     (sock as any).writable = true;
@@ -1181,7 +1205,7 @@ describe('P3-2R: setBridgeProjectDir in-flight warn 守护', () => {
     });
     try {
       // 用 auth+响应型 socket 让请求完整 settle(写回响应 → run 完成 → finally -- 归零)
-      const sock = new EventEmitter();
+      const sock = mockSocket();
       (sock as any).write = vi.fn((data: string) => {
         let req: { id?: number };
         try { req = JSON.parse(data); } catch { return; }
@@ -1218,7 +1242,7 @@ describe('P3-2R: setBridgeProjectDir in-flight warn 守护', () => {
 describe('M-6/O3: sync_state 快照 project 维度(跨项目比对告警)', () => {
   /** collect_state 响应型 socket(每实例状态注入不同 game_time 便于区分)。 */
   function collectStateSocket(gameTime: number): EventEmitter {
-    const sock = new EventEmitter();
+    const sock = mockSocket();
     (sock as any).write = vi.fn((data: string) => {
       let req: { id?: number; method?: string };
       try { req = JSON.parse(data); } catch { return; }
@@ -1329,7 +1353,7 @@ describe('M-6/O3: sync_state 快照 project 维度(跨项目比对告警)', () =
 describe('M-8: -32601 自动版本比对(非 ping 路径也能看到旧版指引)', () => {
   /** 按 method 分派响应的 socket:send_drag → -32601;ping → 带 bridgeVersion。 */
   function dispatchSocket(remoteVersion: string): EventEmitter {
-    const sock = new EventEmitter();
+    const sock = mockSocket();
     (sock as any).write = vi.fn((data: string) => {
       let req: { id?: number; method?: string };
       try { req = JSON.parse(data); } catch { return; }
@@ -1407,7 +1431,7 @@ describe('M-8: -32601 自动版本比对(非 ping 路径也能看到旧版指引
   });
 
   it('M-8d: 非 -32601 错误(auth -32001)不触发探测 ping(错误路径不加延迟)', async () => {
-    const sock = new EventEmitter();
+    const sock = mockSocket();
     let pingSent = false;
     (sock as any).write = vi.fn((data: string) => {
       let req: { id?: number; method?: string };
@@ -1461,7 +1485,7 @@ describe('Task 4.4: _doConnect 端口单次解析(secret 读取与 TCP 连接同
     setBridgeProjectDir('/__reset__');
     setBridgeProjectDir('/p');
 
-    const sock = new EventEmitter();
+    const sock = mockSocket();
     (sock as any).write = vi.fn((data: string) => {
       let req: { id?: number };
       try { req = JSON.parse(data); } catch { return; }
