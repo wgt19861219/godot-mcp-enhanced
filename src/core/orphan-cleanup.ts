@@ -109,7 +109,8 @@ function runShellScan(
       if (!settled && !ps.killed) { settled = true; ps.kill(); resolve(0); }
     }, ORPHAN_SCAN_TIMEOUT_MS);
     // 2026-12-20(第五轮审查 L-2):逐块 toString() 会把跨块的多字节字符解成替换符,改为字符流解码。
-    // 这条通道的 stdout 只有 PID 数字(路径匹配在 shell 命令里做),受影响的只有进 debug 日志的 stderr。
+    // 清理结果不受跨块解码影响:解析只认 stdout 里纯数字的 PID 行(Windows 分支的 stdout 也只有 PID,
+    // Unix 分支还会带匹配到的命令行文本);实际受影响的只有进 debug 日志的 stderr(本地化的报错文字)。
     // 测试替身可能直接发字符串,原样接。
     const outDecoder = new StringDecoder('utf8');
     const errDecoder = new StringDecoder('utf8');

@@ -47,6 +47,13 @@ describe('createOutputLineFeeder — 子进程输出按行回调(2026-12-20 第�
     expect(lines).toEqual(['tail']);
   });
 
+  it('没收到过任何数据的流,flush 时不送任何行', () => {
+    const lines: string[] = [];
+    const feeder = createOutputLineFeeder((line) => lines.push(line));
+    feeder.flush();
+    expect(lines).toEqual([]);
+  });
+
   it('输出以换行结尾时 flush 送出空串(与对整段输出 split 的结果一致)', () => {
     const lines: string[] = [];
     const feeder = createOutputLineFeeder((line) => lines.push(line));

@@ -1164,6 +1164,34 @@ describe('run_project — Imp-4 process replacement guard', () => {
     expect(s.outputBuffer).toHaveLength(0);
   });
 
+  it('零输出的进程结束后不留下空行:快照为空,get_debug_output 仍报没有输出(2026-12-20 第五轮审查 L-2)', async () => {
+    const procA = mockProc();
+    setupSpawnMock(procA);
+    const ctx = createMockCtx();
+    await handleTool('runtime', { action: 'run_project', project_path: '/p', timeout: 0 }, ctx);
+    procA.stdout.emit('end');   // 没写过任何数据;真实流在进程退出时照样走到 end
+    procA.emit('close', 0);
+
+    expect(getSession('/p').lastFinishedRunOutput).toEqual([]);
+    const r = await handleTool('runtime', { action: 'get_debug_output' }, ctx);
+    expect(resultText(r)).toContain('No debug output available');
+  });
+
+  it('被新一轮替换的旧进程,迟到的 close 不把它的尾巴写进新一轮的桶(2026-12-20 第五轮审查 L-2)', async () => {
+    const procA = mockProc();
+    setupSpawnMock(procA);
+    const ctx = createMockCtx();
+    await handleTool('runtime', { action: 'run_project', project_path: '/p', timeout: 0 }, ctx);
+    const procB = mockProc();
+    setupSpawnMock(procB);
+    await handleTool('runtime', { action: 'run_project', project_path: '/p', timeout: 0 }, ctx);
+    procA.stdout.emit('data', Buffer.from('old process tail'));   // 旧进程没等到换行的尾巴
+    procA.emit('close', 0);                                       // 迟到的 close
+
+    expect(getSession('/p').outputBuffer).toEqual([]);
+    expect(getRunSessionProc('/p')).toBe(procB);
+  });
+
   it('Imp-4: error 事件同样守卫(进程已替换不清),错误行按 sessionKey 写桶', async () => {
     const procA = mockProc();
     setupSpawnMock(procA);

@@ -658,12 +658,14 @@ export function appendOutput(lines: string[], projectKey?: string): void {
  *  runtime 此前逐块 `toString().split('\n')` 进桶:多字节字符跨块时解成替换符,一行被拆到两个块里
  *  会记成两行(报错行被截成 "SCRIPT ERROR: ...: " 一截,后半句成了普通的 print)。这里按 UTF-8 字符流
  *  解码,攒住还没收到换行的尾巴;`flush()` 把最后一行送出去(输出以换行结尾时送出的是空串,与对
- *  整段输出 `split('\n')` 的结果一致),之后重复 flush 或 push 都无效果。
+ *  整段输出 `split('\n')` 的结果一致),之后重复 flush 或 push 都无效果。没收到过任何数据的流,
+ *  flush 时不送任何行(逐块 split 时零块零行;否则零输出的进程结束后,快照里会多出空行)。
  *  测试替身可能直接发字符串,原样接。 */
 export function createOutputLineFeeder(onLine: (line: string) => void): { push: (d: Buffer | string) => void; flush: () => void } {
   const decoder = new StringDecoder('utf8');
   let pending = '';
   let flushed = false;
+  let received = false;
   const emitCompleteLines = (): void => {
     let start = 0;
     let nl = pending.indexOf('\n', start);
@@ -678,12 +680,14 @@ export function createOutputLineFeeder(onLine: (line: string) => void): { push: 
   return {
     push: (d) => {
       if (flushed) return;
+      received = true;
       pending += typeof d === 'string' ? d : decoder.write(d);
       emitCompleteLines();
     },
     flush: () => {
       if (flushed) return;
       flushed = true;
+      if (!received) return;
       pending += decoder.end();
       emitCompleteLines();
       onLine(pending);

@@ -368,9 +368,6 @@ export async function executeRunProject(args: Record<string, unknown>, ctx: Tool
   }
 
   proc.on('close', (code) => {
-    // 2026-12-20(L-2):close 时两条流都已关闭,没等到换行的最后一行在这里补送(流已 flush 过则无事);
-    // 须在快照挪移之前,否则最后一行进不了 lastFinishedRunOutput。
-    flushOutputLines();
     // Task 4:进程退出归还租约(守卫外——无论 proc 是否仍是桶内活跃,它退出即释放
     // 自己的租约;条件删防旧回调误删新一轮条目,releaseLease 幂等可重复)。
     releaseGameLease();
@@ -383,6 +380,9 @@ export async function executeRunProject(args: Record<string, unknown>, ctx: Tool
     // Imp-4 (2026-06-24 审查): 守卫同 autoStopTimer,按桶内 proc 身份比对,
     // 避免进程被替换后误清新进程的桶状态(坑 4:判断与体内动作都按 sessionKey)
     if (getRunSessionProc(sessionKey) === proc) {
+      // 2026-12-20(L-2):挪快照之前补送两条流里没等到换行的最后一行(流已 flush 过则无事)。放在
+      // 守卫里:进程已被新一轮 run 替换时,它的尾巴不该写进新一轮的桶。
+      flushOutputLines();
       // 内存治理 Task 5:看门狗杀归因——命中则在快照挪移前进桶(随 clearRunSession 持久
       // 到 lastFinishedRunOutput,杀后 get_debug_output/stop 的 errors 分类可见),并记
       // recentMemKills 供两路径附结构化 mem_budget_exceeded 字段。
