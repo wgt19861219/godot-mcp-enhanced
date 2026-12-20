@@ -4,6 +4,6 @@
     "noEmit": true,
     "rootDir": "."
   },
-  "include": ["test/helpers/**/*", "test/core/project-path-injection-invariant.test.ts", "test/bridge-feedback-batch-20261122-contract.test.ts", "test/ui-extract-draft-path.test.ts", "test/core/ToolDispatcher.no-project-path.test.ts", "test/scripts/check-changelog-sync.test.ts", "test/scripts/check-rules-content-sync.test.ts", "test/bridge-utf8-chunked-decode.test.ts", "test/core/error-codes-android.test.ts", "test/core/output-line-feeder.test.ts", "test/integration/inspect-node-signal-connections-integration.test.ts", "test/integration/solve-from-current-empty-root-integration.test.ts"],
+  "include": ["test/helpers/**/*", "test/core/project-path-injection-invariant.test.ts", "test/bridge-feedback-batch-20261122-contract.test.ts", "test/ui-extract-draft-path.test.ts", "test/core/ToolDispatcher.no-project-path.test.ts", "test/scripts/check-changelog-sync.test.ts", "test/scripts/check-rules-content-sync.test.ts", "test/bridge-utf8-chunked-decode.test.ts", "test/core/error-codes-android.test.ts", "test/core/output-line-feeder.test.ts", "test/integration/inspect-node-signal-connections-integration.test.ts", "test/integration/solve-from-current-empty-root-integration.test.ts", "test/game-bridge.test.ts"],
   "exclude": ["node_modules", "build"]
 }

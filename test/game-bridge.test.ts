@@ -19,19 +19,19 @@
 //
 // T-1 / I-1 / I-2(原 path/参数校验)已迁移至 game-bridge-validation.test.ts(纯函数,Linux CI 可跑)。
 
-import { describe, it, expect, vi, beforeEach } from 'vitest';
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { EventEmitter } from 'events';
 import { StringDecoder } from 'string_decoder';
 
 const { mockCreate, mockExists, mockRead, mockLstat, mockChmod, mockExec, mockReaddir } = vi.hoisted(() => ({
   mockCreate: vi.fn(),
   mockExists: vi.fn(() => true),
-  mockRead: vi.fn(() => 'test-secret'),
+  mockRead: vi.fn((_p?: unknown): string => 'test-secret'),
   // Task 4.4: registry 目录读取 mock——默认空数组(确定性空 registry;此前 fs mock 无
   // readdirSync 导出,bridge-client 拿 undefined 调用即 throw → catch 回落,行为等价但隐晦)。
-  mockReaddir: vi.fn(() => [] as string[]),
+  mockReaddir: vi.fn((_p?: unknown): string[] => []),
   // A4: 默认非 symlink;测试时 override 为 symlink 验证权限收紧未发生
-  mockLstat: vi.fn(() => ({ isSymbolicLink: () => false })),
+  mockLstat: vi.fn((): { isSymbolicLink: () => boolean } => ({ isSymbolicLink: () => false })),
   // A4: 暴露 chmod/exec 作 spy,断言 symlink 时二者均未被调用(副作用未发生)
   mockChmod: vi.fn(),
   mockExec: vi.fn(),
@@ -173,28 +173,28 @@ describe('game-bridge error & path validation', () => {
       setupBridgeSocket('error');
       const ctx = { projectDir: '/p' } as any;
       const result = await handleTool('game', { action: 'monitor_poll' }, ctx);
-      expect(result.isError).toBe(true);
+      expect(result!.isError).toBe(true);
     });
 
     it('find_ui_elements (bridgeAction 路径): bridge 返回 error → isError=true', async () => {
       setupBridgeSocket('error');
       const ctx = { projectDir: '/p' } as any;
       const result = await handleTool('game', { action: 'find_ui_elements', type: 'Button' }, ctx);
-      expect(result.isError).toBe(true);
+      expect(result!.isError).toBe(true);
     });
 
     it('game_query (内联路径 :596): bridge 返回 error → isError=true', async () => {
       setupBridgeSocket('error');
       const ctx = { projectDir: '/p' } as any;
       const result = await handleTool('game', { action: 'game_query', method: 'ping' }, ctx);
-      expect(result.isError).toBe(true);
+      expect(result!.isError).toBe(true);
     });
 
     it('bridge 成功 (result) → isError 不为 true (回归守护)', async () => {
       setupBridgeSocket('result');
       const ctx = { projectDir: '/p' } as any;
       const result = await handleTool('game', { action: 'game_query', method: 'ping' }, ctx);
-      expect(result.isError).not.toBe(true);
+      expect(result!.isError).not.toBe(true);
     });
 
     it('ping 响应带他人 ownerPid → ownerNote 点名对方 pid(反馈 2026-11-22 接线)', async () => {
@@ -205,8 +205,8 @@ describe('game-bridge error & path validation', () => {
       });
       const ctx = { projectDir: '/p' } as never;
       const result = await handleTool('game', { action: 'game_query', method: 'ping' }, ctx);
-      expect(result.isError).not.toBe(true);
-      const body = JSON.parse((result.content?.[0] as { text: string }).text);
+      expect(result!.isError).not.toBe(true);
+      const body = JSON.parse((result!.content?.[0] as { text: string }).text);
       expect(body.ownerPid).toBe(999999);
       expect(body.ownerNote).toContain('another MCP server (pid 999999)');
     });
@@ -230,7 +230,7 @@ describe('game-bridge error & path validation', () => {
       const result = await handleTool('game', { action: 'game_query', method: 'ping' }, ctx);
       expect(result).not.toBeNull();
       expect(result!.isError).toBe(true);
-      const parsed = JSON.parse(result!.content[0].text);
+      const parsed = JSON.parse((result!.content[0] as { text: string }).text);
       expect(parsed.error_code).toBe('BRIDGE_ERROR');
       expect(parsed.error).toContain('connection reset');
     });
@@ -254,7 +254,7 @@ describe('game-bridge error & path validation', () => {
       const result = await handleTool('game', { action: 'game_query', method: 'ping' }, ctx);
       expect(result).not.toBeNull();
       expect(result!.isError).toBe(true);
-      const parsed = JSON.parse(result!.content[0].text);
+      const parsed = JSON.parse((result!.content[0] as { text: string }).text);
       expect(parsed.error_code).toBe('BRIDGE_NOT_CONNECTED');
       expect(parsed.error).toContain('Cannot connect to MCP Bridge');
       expect(parsed.error).not.toContain('ECONNREFUSED');  // 不泄露原始错误码给用户
@@ -276,7 +276,7 @@ describe('game-bridge error & path validation', () => {
       const result = await handleTool('game', { action: 'game_query', method: 'ping' }, ctx);
       expect(result).not.toBeNull();
       expect(result!.isError).toBe(true);
-      const parsed = JSON.parse(result!.content[0].text);
+      const parsed = JSON.parse((result!.content[0] as { text: string }).text);
       expect(parsed.error_code).toBe('BRIDGE_NOT_CONNECTED');
       expect(parsed.suggestion).toEqual(expect.any(String));
       expect(parsed.suggestion.length).toBeGreaterThan(0);
@@ -295,7 +295,7 @@ describe('game-bridge error & path validation', () => {
       const ctx = { projectDir: '/p' } as any;
       const result = await handleTool('game', { action: 'game_query', method: 'ping', timeout: 1000 }, ctx);
       expect(result).not.toBeNull();
-      const parsed = JSON.parse(result!.content[0].text);
+      const parsed = JSON.parse((result!.content[0] as { text: string }).text);
       expect(parsed.error_code).toBe('BRIDGE_NOT_CONNECTED');
     }, 5000);
   });
@@ -324,7 +324,7 @@ describe('game-bridge error & path validation', () => {
       const ctx = { projectDir: '/p' } as any;
       const result = await handleTool('game', { action: 'game_query', method: 'ping', timeout: 1000 }, ctx);
       expect(result).not.toBeNull();
-      const parsed = JSON.parse(result!.content[0].text);
+      const parsed = JSON.parse((result!.content[0] as { text: string }).text);
       expect(parsed.error_code).toBe('BRIDGE_TIMEOUT');
       // 批B 顺手修(竞品综述落地批 2026-11-13): 手拼 JSON → opsError 组装,补齐
       // success/error/warnings 契约字段(与全部 opsErrorResult 响应同构)
@@ -475,7 +475,7 @@ describe('game-bridge error & path validation', () => {
         timeout: 1000,
       }, ctx);
       expect(result!.isError).toBe(true);
-      const parsed = JSON.parse(result!.content[0].text);
+      const parsed = JSON.parse((result!.content[0] as { text: string }).text);
       expect(parsed.error_code).toBe('BRIDGE_TIMEOUT');
       // 批B 顺手修(竞品综述落地批 2026-11-13): success 契约字段补齐(手拼 JSON 曾缺失)
       expect(parsed.success).toBe(false);
@@ -509,7 +509,7 @@ describe('game-bridge error & path validation', () => {
         params: { path: '/root/Node', property: 'position', value: { x: 1, y: 2 } },
         timeout: 1000,
       }, ctx);
-      const parsed = JSON.parse(result!.content[0].text);
+      const parsed = JSON.parse((result!.content[0] as { text: string }).text);
       expect(parsed.outcomeUnknown).toBe(true);
       expect(parsed.retry_guidance).toContain('不支持幂等去重');
       expect(parsed.retry_guidance).toContain('核实');
@@ -569,7 +569,7 @@ describe('game-bridge error & path validation', () => {
       for (let i = 0; i < 12; i++) {
         await handleTool('game', { action: 'game_query', method: 'ping' }, ctx);
       }
-      const sock = mockCreate.mock.results[0].value;
+      const sock = mockCreate.mock.results[0]!.value;
       // _doConnect :169-170 注册持久 close/error 各 1。sendToBridge 每次 once error/close,
       // 成功 resolve 后(修复)移除。修复前:12 次累积 → listenerCount 13,触发 MaxListenersExceededWarning(默认 10)。
       expect(sock.listenerCount('error')).toBeLessThan(5);
@@ -730,7 +730,7 @@ describe('game-bridge error & path validation', () => {
       // symlink 必须被拒绝 → secret=null → BRIDGE_NOT_CONNECTED(不是拿到 secret 后的 ping)
       expect(result).not.toBeNull();
       expect(result!.isError).toBe(true);
-      const parsed = JSON.parse(result!.content[0].text);
+      const parsed = JSON.parse((result!.content[0] as { text: string }).text);
       expect(parsed.error_code).toBe('BRIDGE_NOT_CONNECTED');
       // 核心断言:权限收紧副作用未发生(无论平台,修复后 symlink 检查在最前)
       expect(mockExec).not.toHaveBeenCalled();   // win32 icacls
@@ -744,7 +744,7 @@ describe('game-bridge error & path validation', () => {
       setupBridgeSocket('result');
       const ctx = { projectDir: '/p' } as any;
       const result = await handleTool('game', { action: 'game_query', method: 'ping' }, ctx);
-      expect(result.isError).not.toBe(true);  // secret 正常读到 → ping 成功
+      expect(result!.isError).not.toBe(true);  // secret 正常读到 → ping 成功
       // 合法路径:按平台执行了 icacls 或 chmod 之一(不要求具体哪个,只要至少一个收紧动作发生)
       const tightens = mockExec.mock.calls.length + mockChmod.mock.calls.length;
       expect(tightens).toBeGreaterThan(0);
@@ -839,7 +839,7 @@ describe('isBridgeReady', () => {
     }) as unknown as typeof mockCreate);
     const r = await isBridgeReady('/p', 300);
     expect(r.ready).toBe(false);
-    expect(sock.write).toHaveBeenCalled(); // 发过 auth_begin
+    expect((sock as ResultSocket).write).toHaveBeenCalled(); // 发过 auth_begin
     const allWrites = ((sock as any).write as ReturnType<typeof vi.fn>).mock.calls.map(c => String(c[0])).join('');
     expect(allWrites.includes('auth_begin')).toBe(true);
     expect(allWrites.includes('test-secret')).toBe(false); // 绝无 secret
@@ -881,7 +881,7 @@ describe('P1-3: bridge 连接状态机 characterization（change_scene 断连基
     });
     const ctx = { projectDir: '/p' } as any;
     const r1 = await handleTool('game', { action: 'game_query', method: 'ping' }, ctx);
-    expect(r1.isError).toBeFalsy();
+    expect(r1!.isError).toBeFalsy();
     const callsAfterFirst = mockCreate.mock.calls.length;
 
     // 模拟 bridge 侧关闭连接（change_scene 后可能触发）
@@ -891,7 +891,7 @@ describe('P1-3: bridge 连接状态机 characterization（change_scene 断连基
     // 第二阶段：下次调用应自动重连（_ensureConnection 发现 _socket=null → _doConnect）
     currentSock = bridgeSocket('result');
     const r2 = await handleTool('game', { action: 'game_query', method: 'ping' }, ctx);
-    expect(r2.isError).toBeFalsy();
+    expect(r2!.isError).toBeFalsy();
     expect(mockCreate.mock.calls.length).toBeGreaterThan(callsAfterFirst);
   });
 
@@ -929,7 +929,7 @@ describe('P1-3: bridge 连接状态机 characterization（change_scene 断连基
       return goodSock;
     });
     const r2 = await handleTool('game', { action: 'game_query', method: 'ping' }, ctx);
-    expect(r2.isError).toBeFalsy();
+    expect(r2!.isError).toBeFalsy();
   });
 
   it('CS-4: 并发请求串行化（_sendLock 链），不并发使用 socket', async () => {
@@ -1008,7 +1008,7 @@ describe('G-1: 订阅断线恢复(登记表 + 重连重发 + keepalive)', () => 
 
     // 1. 首连 + 订阅成功(登记进登记表)
     const r1 = await handleTool('game', { action: 'watch_start', node_path: '/root/Player', signal_name: 'pressed' }, ctx);
-    expect(r1.isError).toBeFalsy();
+    expect(r1!.isError).toBeFalsy();
 
     // 2. 模拟 bridge 侧断连(close handler → _invalidateSocket)
     current.sock.emit('close');
@@ -1016,13 +1016,13 @@ describe('G-1: 订阅断线恢复(登记表 + 重连重发 + keepalive)', () => 
     // 3. 重连(下次请求触发 _doConnect)
     current = recordingBridgeSocket();
     const r2 = await handleTool('game', { action: 'game_query', method: 'ping' }, ctx);
-    expect(r2.isError).toBeFalsy();
+    expect(r2!.isError).toBeFalsy();
 
     // 4. 重发的 watch.start 排队在业务请求之后(经 _sendLock),轮询等待其出现在新 socket 上
     await vi.waitFor(() => {
       const resent = current.writes.filter(w => w.method === 'watch.start');
       expect(resent.length).toBe(1);  // 恰好一次(不重复订阅)
-      expect(resent[0].params).toMatchObject({ node_path: '/root/Player', signal_name: 'pressed' });
+      expect(resent[0]!.params).toMatchObject({ node_path: '/root/Player', signal_name: 'pressed' });
     });
   });
 
@@ -1055,7 +1055,7 @@ describe('G-1: 订阅断线恢复(登记表 + 重连重发 + keepalive)', () => 
     const ctx = { projectDir: '/p' } as any;
 
     const r1 = await handleTool('game', { action: 'monitor_start', node_path: '/root/Player', properties: ['position'] }, ctx);
-    expect(r1.isError).toBeFalsy();
+    expect(r1!.isError).toBeFalsy();
 
     current.sock.emit('close');
     current = recordingBridgeSocket();
@@ -1064,7 +1064,7 @@ describe('G-1: 订阅断线恢复(登记表 + 重连重发 + keepalive)', () => 
     await vi.waitFor(() => {
       const resent = current.writes.filter(w => w.method === 'monitor.start');
       expect(resent.length).toBe(1);
-      expect(resent[0].params).toMatchObject({ node_path: '/root/Player', properties: ['position'] });
+      expect(resent[0]!.params).toMatchObject({ node_path: '/root/Player', properties: ['position'] });
     });
   });
 
@@ -1174,7 +1174,7 @@ describe('P3-2R: setBridgeProjectDir in-flight warn 守护', () => {
     const warnSpy = vi.fn();
     const loggerSpy = vi.spyOn(loggerMod, 'getLogger').mockReturnValue({
       info: vi.fn(), debug: vi.fn(), warn: warnSpy, error: vi.fn(), close: vi.fn(),
-    });
+    } as unknown as ReturnType<typeof loggerMod.getLogger>);
 
     // mock socket(防 sendToBridge 真连失败;_sendLock 在 sendToBridge 入口 :422 就 pending)
     const sock = mockSocket();
@@ -1202,7 +1202,7 @@ describe('P3-2R: setBridgeProjectDir in-flight warn 守护', () => {
     const warnSpy = vi.fn();
     const loggerSpy = vi.spyOn(loggerMod, 'getLogger').mockReturnValue({
       info: vi.fn(), debug: vi.fn(), warn: warnSpy, error: vi.fn(), close: vi.fn(),
-    });
+    } as unknown as ReturnType<typeof loggerMod.getLogger>);
     try {
       // 用 auth+响应型 socket 让请求完整 settle(写回响应 → run 完成 → finally -- 归零)
       const sock = mockSocket();
@@ -1297,7 +1297,7 @@ describe('M-6/O3: sync_state 快照 project 维度(跨项目比对告警)', () =
     expect(rb?.isError).not.toBe(true);
     const rc = await handleTool('game', { action: 'sync_state', sub_action: 'compare', label_a: 'a', label_b: 'b' }, ctxB);
     expect(rc?.isError).not.toBe(true);
-    const parsed = JSON.parse((rc as { content: Array<{ text: string }> }).content[0].text);
+    const parsed = JSON.parse((rc as { content: Array<{ text: string }> }).content[0]!.text);
     expect(parsed.cross_project).toBe(true);          // 跨项目警告标志
     expect(parsed.project_a).toContain('/p');          // 双方来源回显
     expect(parsed.project_b).toContain('/q');
@@ -1314,7 +1314,7 @@ describe('M-6/O3: sync_state 快照 project 维度(跨项目比对告警)', () =
     await handleTool('game', { action: 'sync_state', sub_action: 'snapshot', label: 'a' }, ctxA);
     await handleTool('game', { action: 'sync_state', sub_action: 'snapshot', label: 'b' }, ctxA);
     const rc = await handleTool('game', { action: 'sync_state', sub_action: 'compare', label_a: 'a', label_b: 'b' }, ctxA);
-    const parsed = JSON.parse((rc as { content: Array<{ text: string }> }).content[0].text);
+    const parsed = JSON.parse((rc as { content: Array<{ text: string }> }).content[0]!.text);
     expect(parsed.cross_project).toBeUndefined();  // 同项目不告警
     expect(parsed.project_a).toContain('/p');       // 来源仍回显
   });
@@ -1568,7 +1568,7 @@ describe('B1: find_ui_elements role/match 透传', () => {
     expect(r?.isError).not.toBe(true);
     // mock bridge 回 {ok:true,data:'pong'}(对象)→ structuredResult 生效
     expect(r?.structuredContent).toEqual({ ok: true, data: 'pong' });
-    expect(JSON.parse(r!.content[0]!.type === 'text' ? r!.content[0].text : '')).toEqual({ ok: true, data: 'pong' });
+    expect(JSON.parse(r!.content[0]!.type === 'text' ? (r!.content[0] as { text: string }).text : '')).toEqual({ ok: true, data: 'pong' });
 
     setupBridgeSocket('result');
     const mp = await handleTool('game', { action: 'monitor_poll' }, { projectDir: '/p' } as never);
