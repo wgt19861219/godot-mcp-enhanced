@@ -343,7 +343,7 @@ Variables marked as feature flags only accept `true` (case-insensitive) when set
 | `GODOT_MCP_HEALTH_MONITOR` | Feature flag. Connection health monitoring | on |
 | `GODOT_MCP_ELICITATION` | Feature flag. Confirmation (elicitation) middleware; when off, that step passes through | on |
 | `GODOT_MCP_TOOL_CIRCUIT_BREAKER` | Feature flag. Per-tool failure circuit breaker (write actions only; 3 identical failures in a row are refused, half-open after 10 minutes) | on |
-| `GODOT_MCP_WARN_LEGACY` | `1` = warn when a legacy tool name is migrated | `0` |
+| `GODOT_MCP_WARN_LEGACY` | Any non-empty value turns it on (including `0`; unset to turn it off): warn when a legacy tool name is migrated | unset (off) |
 | `GODOT_TEST_MODE` | Injected as `1` into headless tool processes so project autoloads do not touch real `user://` saves | `1` for headless tools |
 
 > **Note:** variables that the source reads by prefix (`GODOT_MCP_BRIDGE_*` / `GODOT_MCP_EDITOR_*` / `GODOT_MCP_DECLARED_MB_*`) are listed individually in this table and in the next section. Internal and test-injection variables (`GODOT_MCP_SPAWN_MARKER`, `GODOT_MCP_BRIDGE_PORT_OVERRIDE`, `GODOT_MCP_BRIDGE_REGISTRY_DIR`, `GODOT_MCP_BRIDGE_OWNER_PID`) are written by the server into child process environments and must not be set by hand. The legacy name `GODOT_MCP_FULL_SYSTEM_SCAN` has no consumer and does nothing; the current switch is `GODOT_MCP_STARTUP_CLEANUP`.

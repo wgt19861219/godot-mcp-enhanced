@@ -775,7 +775,7 @@ npx godot-mcp-enhanced rules --paths "D:/proj/A;D:/proj/B"
 | `GODOT_MCP_RESPONSE_LIMIT` | 特性开关——工具输出体量上限保护(超限结果截断并提示) | 开 |
 | `GODOT_MCP_HEALTH_MONITOR` | 特性开关——连接健康监测(心跳与断线检测) | 开 |
 | `GODOT_MCP_ELICITATION` | 特性开关——确认弹窗(elicitation)中间件;关闭后这一步直接放行 | 开 |
-| `GODOT_MCP_WARN_LEGACY` | `1`=旧工具名迁移时打 warning | `0` |
+| `GODOT_MCP_WARN_LEGACY` | 设任意非空值即开(含 `0`,要关就不设):旧工具名迁移时打 warning | 未设(关) |
 
 > **说明**:源码里按前缀拼接读取的同族变量(`GODOT_MCP_BRIDGE_*`/`GODOT_MCP_EDITOR_*`/`GODOT_MCP_DECLARED_MB_*`)均已逐个列出;内部与测试注入项(`GODOT_MCP_SPAWN_MARKER`/`GODOT_MCP_BRIDGE_PORT_OVERRIDE`/`GODOT_MCP_BRIDGE_REGISTRY_DIR`/`GODOT_MCP_BRIDGE_OWNER_PID`)由 server 自己写进子进程环境,不要手工设置。
 
