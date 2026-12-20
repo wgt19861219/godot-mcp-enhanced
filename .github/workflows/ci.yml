@@ -5,6 +5,11 @@ on:
   pull_request:
     branches: [master]
 
+# 默认最小权限(第五轮审查 I-1,2026-12-20):没有自己声明 permissions 的任务(godot-matrix,
+# macos-smoke,docker-smoke)只需要读仓库和上传产物;需要写权限的任务在自己那里声明覆盖(check 的 PR 评论)
+permissions:
+  contents: read
+
 jobs:
   check:
     permissions:
